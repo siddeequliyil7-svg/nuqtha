@@ -13,6 +13,7 @@ export const IMAGE_URL_CACHE_PREFIX = "nuqtha_resolved_img_v1_";
 export const CATEGORY_CACHE_KEY = "nuqtha:categories:v1";
 export const AUTHORS_CACHE_KEY = "nuqtha_cached_authors";
 export const HOME_WARM_STORAGE_KEY = "nuqtha_home_warm_v1";
+export const CONTENT_META_CACHE_KEY = "nuqtha_content_meta_v1";
 
 export const LIST_CACHE_TTL_MS = 10 * 60 * 1000;
 export const DOC_CACHE_TTL_MS = 30 * 60 * 1000;
@@ -319,14 +320,113 @@ function markHomeWarmCacheIfReal(articles) {
     }
 }
 
-export function writeArticlesListCache(articles) {
+export function normalizeVersionToken(ts) {
+    if (!ts) return "";
+    try {
+        if (typeof ts.toMillis === "function") return String(ts.toMillis());
+        if (typeof ts.seconds === "number") return String(ts.seconds * 1000);
+        if (typeof ts === "number" && Number.isFinite(ts) && ts > 0) return String(Math.floor(ts));
+        if (ts instanceof Date && !Number.isNaN(ts.getTime())) return String(ts.getTime());
+        if (typeof ts === "string") {
+            const trimmed = ts.trim();
+            if (!trimmed) return "";
+            const parsed = new Date(trimmed).getTime();
+            return Number.isFinite(parsed) && parsed > 0 ? String(parsed) : trimmed;
+        }
+    } catch (_) {}
+    return "";
+}
+
+export function computeMaxUpdatedAtMillis(items = []) {
+    if (!Array.isArray(items) || items.length === 0) return 0;
+    let maxMs = 0;
+    for (const item of items) {
+        if (!item || typeof item !== "object") continue;
+        const candidate = normalizeVersionToken(item.updatedAt || item.updateTime || item.publishedAt || item.createdAt || "");
+        const ms = Number(candidate);
+        if (Number.isFinite(ms) && ms > maxMs) maxMs = ms;
+    }
+    return maxMs;
+}
+
+export function getStoredContentMeta() {
+    const hit = readTtlCache(CONTENT_META_CACHE_KEY, 7 * 24 * 60 * 60 * 1000, { allowExpired: true });
+    return (hit?.data && typeof hit.data === "object") ? hit.data : null;
+}
+
+export function saveStoredContentMeta(meta = {}) {
+    if (!meta || typeof meta !== "object") return false;
+    const payload = {
+        articlesVersion: Number(meta.articlesVersion) || 0,
+        versionTs: Number(meta.versionTs) || 0,
+        metaUpdatedAtMs: Number(meta.metaUpdatedAtMs) || 0,
+        maxUpdatedAtMs: Number(meta.maxUpdatedAtMs) || 0,
+        savedAt: Date.now()
+    };
+    return writeTtlCache(CONTENT_META_CACHE_KEY, payload, { maxBytes: 16 * 1024 });
+}
+
+export function invalidatePublicContentCaches() {
+    const exactKeys = [
+        PUBLIC_COLLECTIONS_CACHE_KEY,
+        `${PUBLIC_COLLECTIONS_CACHE_KEY}:savedAt`,
+        ARTICLES_LIST_CACHE_KEY,
+        `${ARTICLES_LIST_CACHE_KEY}:savedAt`,
+        `${ARTICLES_LIST_CACHE_KEY}:meta`,
+        "nuqtha_cached_articles_v12",
+        "nuqtha_cached_articles_v12:savedAt",
+        "nuqtha_cached_articles_v11",
+        "nuqtha_cached_articles_v11:savedAt",
+        SLUG_ID_MAP_CACHE_KEY,
+        `${SLUG_ID_MAP_CACHE_KEY}:savedAt`
+    ];
+    for (const k of exactKeys) {
+        memoryTtlCache.delete(k);
+    }
+    for (const key of Array.from(memoryTtlCache.keys())) {
+        if (key.startsWith(IMAGE_URL_CACHE_PREFIX) || key.startsWith(ARTICLE_DOC_CACHE_PREFIX)) {
+            memoryTtlCache.delete(key);
+        }
+    }
+    for (const storeName of ["sessionStorage", "localStorage"]) {
+        const store = getStorageSafe(storeName);
+        if (!store) continue;
+        try {
+            for (const k of exactKeys) store.removeItem(k);
+            if (typeof store.length === "number" && typeof store.key === "function") {
+                for (let i = store.length - 1; i >= 0; i--) {
+                    const k = store.key(i);
+                    if (k && (k.startsWith(IMAGE_URL_CACHE_PREFIX) || k.startsWith(ARTICLE_DOC_CACHE_PREFIX) || k.startsWith("nuqtha_cache_book_") || k.startsWith("nuqtha_book_"))) {
+                        store.removeItem(k);
+                    }
+                }
+            }
+        } catch (_) {}
+    }
+}
+
+export function writeArticlesListCache(articles, meta = null) {
     if (!Array.isArray(articles) || articles.length === 0) return false;
     indexArticleSlugs(articles);
+    const maxUpdatedAtMs = Number(meta?.maxUpdatedAtMs) || computeMaxUpdatedAtMillis(articles);
+    const metaStamp = {
+        articlesVersion: Number(meta?.articlesVersion) || 0,
+        versionTs: Number(meta?.versionTs) || 0,
+        metaUpdatedAtMs: Number(meta?.metaUpdatedAtMs) || 0,
+        maxUpdatedAtMs
+    };
+    const persistMeta = () => {
+        saveStoredContentMeta(metaStamp);
+        for (const storeName of ["sessionStorage", "localStorage"]) {
+            trySetStorageItem(getStorageSafe(storeName), `${ARTICLES_LIST_CACHE_KEY}:meta`, JSON.stringify(metaStamp));
+        }
+    };
     const wroteFull = writeTtlCache(ARTICLES_LIST_CACHE_KEY, articles, {
         maxBytes: 900 * 1024,
         barePayload: true
     });
     if (wroteFull) {
+        persistMeta();
         markHomeWarmCacheIfReal(articles);
         return true;
     }
@@ -335,6 +435,7 @@ export function writeArticlesListCache(articles) {
         maxBytes: 900 * 1024,
         barePayload: true
     })) {
+        persistMeta();
         markHomeWarmCacheIfReal(articles);
         return true;
     }
@@ -343,7 +444,10 @@ export function writeArticlesListCache(articles) {
         maxBytes: 900 * 1024,
         barePayload: true
     });
-    if (wroteMeta) markHomeWarmCacheIfReal(articles);
+    if (wroteMeta) {
+        persistMeta();
+        markHomeWarmCacheIfReal(articles);
+    }
     return wroteMeta;
 }
 
@@ -468,16 +572,32 @@ export function getCachedArticleDoc(identifier, { allowExpired = false, bookSlug
     return null;
 }
 
-export function getResolvedImageUrlCache(collectionName, docId) {
+export function getResolvedImageUrlCache(collectionName, docId, expectedUpdatedAt = "") {
     if (!collectionName || !docId) return "";
     const hit = readTtlCache(`${IMAGE_URL_CACHE_PREFIX}${collectionName}_${docId}`, IMAGE_URL_CACHE_TTL_MS);
-    return (typeof hit?.data === "string") ? hit.data : "";
+    if (!hit?.data) return "";
+    const expectedToken = normalizeVersionToken(expectedUpdatedAt);
+    if (typeof hit.data === "string") {
+        if (expectedToken) return "";
+        return hit.data;
+    }
+    if (typeof hit.data === "object" && typeof hit.data.url === "string") {
+        const storedToken = normalizeVersionToken(hit.data.updatedAt || "");
+        if (expectedToken && storedToken && expectedToken !== storedToken) {
+            return "";
+        }
+        return hit.data.url;
+    }
+    return "";
 }
 
-export function saveResolvedImageUrlCache(collectionName, docId, sourceUrl) {
+export function saveResolvedImageUrlCache(collectionName, docId, sourceUrl, updatedAt = "") {
     if (!collectionName || !docId || typeof sourceUrl !== "string" || !sourceUrl) return false;
     if (/^data:/i.test(sourceUrl)) return false;
-    return writeTtlCache(`${IMAGE_URL_CACHE_PREFIX}${collectionName}_${docId}`, sourceUrl, { maxBytes: 220 * 1024 });
+    return writeTtlCache(`${IMAGE_URL_CACHE_PREFIX}${collectionName}_${docId}`, {
+        url: sourceUrl,
+        updatedAt: normalizeVersionToken(updatedAt)
+    }, { maxBytes: 220 * 1024 });
 }
 
 function readTimestamp(key, memVal) {

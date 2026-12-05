@@ -658,7 +658,7 @@
         import { syncReadingBg } from "/reading-theme.js";
         import { FALLBACK_ARTICLES, FALLBACK_BOOKS } from "/fallback-data.js";
         import { initHeaderAuthUI } from "/js/auth-ui.js";
-        import { extractImageCandidateStrings, normalizeArticleDoc, parseTimestampMillis, formatDateSafe, slugifyText, slugifyMalayalamRaw, transliterateMalayalam, getStoryUrl, getArticleImageUrl, cleanUrlPart, sanitizeCategory, sanitizeImageUrl } from "/schema-validator.js";
+        import { appendImageVersionParam, extractImageCandidateStrings, normalizeArticleDoc, parseTimestampMillis, formatDateSafe, slugifyText, slugifyMalayalamRaw, transliterateMalayalam, getStoryUrl, getArticleImageUrl, cleanUrlPart, sanitizeCategory, sanitizeImageUrl } from "/schema-validator.js";
         import { getBookChapters, isArticleInBook, filterAndSortChapters, countBookChapters, getRelatedBooks, saveBookPageLightCache, saveBookChapterListCache, readBookChapterListCache, parseFirestoreRestDoc, areSameBookByTitle, hasConflictingExplicitBook } from "/js/book-data.js";
         import { getBookChapterIds } from "/book-data.js";
         import { getAuthorsMap, getAuthorPhoto, slugifyAuthor, safeDecodeParam } from "/js/author-service.js";
@@ -666,7 +666,7 @@
         import { getArticleCategoryId, getCachedCategoryName, getCategories } from "/js/category-store.js";
         import { filterPublicCollections, isExcludedPublicRecord, isPubliclyPublished } from "/js/public-status.js";
         import { trackReadingActivity } from "/js/analytics-tracker.js";
-        import { fetchPublicCollections, getDeferredImageAttributes, installLazyFirestoreImages, scanImages, waitForContainerImages } from "/js/public-image-loader.js";
+        import { fetchContentMetaVersion, fetchPublicCollections, getDeferredImageAttributes, installLazyFirestoreImages, scanImages, waitForContainerImages } from "/js/public-image-loader.js";
         import { isBookPurchased, isUserUnlockedForBook, isUserAdmin, isAppInstalledConfirmed, showPaywallModal, getDevicePlatform } from "/js/paywall-service.js";
         import { isPremiumBook } from "/js/book-notice.js";
         import { initInstall, registerServiceWorker } from "/src/install.js";
@@ -675,6 +675,8 @@
             PRIORITY_BACKGROUND,
             PUBLIC_COLLECTIONS_CACHE_KEY,
             LIST_CACHE_TTL_MS,
+            getStoredContentMeta,
+            invalidatePublicContentCaches,
             readTtlCache,
             checkIsRateLimited as checkSharedRateLimited,
             clearFirestoreRateLimit,
@@ -699,9 +701,24 @@
             return transliterated.match(/[a-z0-9]/i)?.[0]?.toUpperCase() || "N";
         }
 
+        function isReaderCacheStale(remoteMeta, localMeta) {
+            if (!remoteMeta) return false;
+            if (!localMeta || localMeta.articlesVersion === undefined || localMeta.articlesVersion === null) {
+                return Boolean(remoteMeta.exists);
+            }
+            if (!remoteMeta.exists) return false;
+            if ((Number(localMeta.articlesVersion) || 0) !== (Number(remoteMeta.articlesVersion) || 0)) return true;
+            if ((Number(remoteMeta.metaUpdatedAtMs) || 0) > (Number(localMeta.metaUpdatedAtMs) || 0)) return true;
+            if ((Number(remoteMeta.versionTs) || 0) > (Number(localMeta.versionTs) || 0)) return true;
+            return false;
+        }
+
         function buildDeferredImageMarkup(item, source, alt, className, width, height, loading = "lazy") {
             const deferredAttributes = getDeferredImageAttributes(item);
-            const safeSource = String(source || "").trim();
+            const rawSource = String(source || "").trim();
+            const safeSource = rawSource
+                ? appendImageVersionParam(rawSource, item?.updatedAt || item?.publishedAt || item?.createdAt || "")
+                : "";
             const isBook = isBookEntity(item) || isBookEditionDoc(item);
             const imageUrl = safeSource || (!deferredAttributes && isBook ? "/cover-placeholder.svg" : "");
             if (!imageUrl && !deferredAttributes) return "";
@@ -1921,8 +1938,24 @@
             }
 
             return dedupeInFlight("reader:lightweightArticles", async () => {
+                const isTestRunner = typeof window !== "undefined" && Boolean(window.mocha);
+                const remoteMeta = !isTestRunner ? await fetchContentMetaVersion({ signal, isTestRunner }).catch(() => null) : null;
+                const localMeta = getStoredContentMeta();
+                const validPubHit = readTtlCache(PUBLIC_COLLECTIONS_CACHE_KEY, LIST_CACHE_TTL_MS, { allowExpired: false });
+                const pubMeta = validPubHit?.data
+                    ? {
+                        articlesVersion: validPubHit.data.metaVersion,
+                        versionTs: validPubHit.data.versionTs,
+                        metaUpdatedAtMs: validPubHit.data.metaUpdatedAtMs
+                    }
+                    : localMeta;
+                const cacheStale = isReaderCacheStale(remoteMeta, pubMeta);
+                if (cacheStale) {
+                    invalidatePublicContentCaches();
+                }
+
                 // Check fresh shared TTL caches first (nuqtha_cached_articles_v15/v12/v11 + nuqtha_public_collections_v1)
-                const validListHit = readArticlesListCache({ allowExpired: false });
+                const validListHit = !cacheStale ? readArticlesListCache({ allowExpired: false }) : null;
                 if (Array.isArray(validListHit?.data) && validListHit.data.length > 0) {
                     const cleanList = filterPublicCollections(validListHit.data).articles.map(stripInlineImageData);
                     if (cleanList.length > 0) {
@@ -1932,8 +1965,7 @@
                     }
                 }
 
-                const validPubHit = readTtlCache(PUBLIC_COLLECTIONS_CACHE_KEY, LIST_CACHE_TTL_MS, { allowExpired: false });
-                if (validPubHit?.data && (Array.isArray(validPubHit.data.articles) || Array.isArray(validPubHit.data.books))) {
+                if (!cacheStale && validPubHit?.data && (Array.isArray(validPubHit.data.articles) || Array.isArray(validPubHit.data.books))) {
                     const mergedPub = [
                         ...(Array.isArray(validPubHit.data.articles) ? validPubHit.data.articles : []),
                         ...(Array.isArray(validPubHit.data.books) ? validPubHit.data.books : [])
@@ -2107,7 +2139,12 @@
                     if (list.length > 0) {
                         memoryCache.set("lightweight_articles", list);
                         if ((shared?.articlesLive || shared?.booksLive) && !shared?.articlesFromFallback) {
-                            writeArticlesListCache(list.map(stripInlineImageData));
+                            writeArticlesListCache(list.map(stripInlineImageData), {
+                                metaVersion: shared?.metaVersion,
+                                versionTs: shared?.versionTs,
+                                metaUpdatedAtMs: shared?.metaUpdatedAtMs,
+                                maxUpdatedAtMs: shared?.maxUpdatedAtMs
+                            });
                         } else {
                             indexArticleSlugs(list);
                         }
@@ -2327,7 +2364,14 @@
             }
 
             // 2. PRIORITIZED FOREGROUND FETCH / REVALIDATION
+            const remoteMeta = await fetchContentMetaVersion().catch(() => null);
+            const readerCacheStale = isReaderCacheStale(remoteMeta, getStoredContentMeta());
+            if (readerCacheStale) {
+                invalidatePublicContentCaches();
+                memoryCache.delete("lightweight_articles");
+            }
             const hasFullCachedArticle = Boolean(
+                !readerCacheStale &&
                 cachedBook &&
                 !cachedBook.__lightCache &&
                 !cachedBook._isFallback &&
@@ -2336,7 +2380,7 @@
                 hasUsableBody(cachedBook)
             );
             // If we already rendered and Firestore is in 429 cooldown, stay in fast offline mode cleanly
-            if (hasRenderedContent && checkIsRateLimited({ scope: "foreground" })) {
+            if (!readerCacheStale && hasRenderedContent && checkIsRateLimited({ scope: "foreground" })) {
                 return;
             }
 
@@ -3654,9 +3698,12 @@
                 }
 
                 const hasDeferredCover = Boolean((article._hasDeferredImage || article._hasAnyImageField) && coverCol && coverDocId);
-                if (articleImageUrl) {
+                const versionedCoverUrl = articleImageUrl
+                    ? appendImageVersionParam(articleImageUrl, article.updatedAt || article.publishedAt || article.createdAt || "")
+                    : "";
+                if (versionedCoverUrl) {
                     articleImageEl.style.opacity = "1";
-                    articleImageEl.src = articleImageUrl;
+                    articleImageEl.src = versionedCoverUrl;
                     articleImageEl.alt = article.title || "Article cover";
                     articleImageWrapper?.classList.remove('hidden');
                     if (articleImageWrapper) scanImages(articleImageWrapper);
@@ -3802,7 +3849,10 @@
                             if (imageEl) {
                                 imageEl.hidden = false;
                                 imageEl.style.opacity = "1";
-                                imageEl.src = fullCoverUrl;
+                                imageEl.src = appendImageVersionParam(
+                                    fullCoverUrl,
+                                    fullDoc.updatedAt || article.updatedAt || fullDoc.createdAt || article.createdAt || ""
+                                );
                             }
                             imageWrapper?.classList.remove("hidden");
                             if (imageWrapper) scanImages(imageWrapper);

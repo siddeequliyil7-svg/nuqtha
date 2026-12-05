@@ -1,23 +1,29 @@
 import { collection, db, firebaseConfig, getDocsFromCache } from "../firebase-config.js";
-import { extractImageCandidateStrings, getArticleImageUrl } from "../schema-validator.js";
+import { appendImageVersionParam, extractImageCandidateStrings, getArticleImageUrl } from "../schema-validator.js";
 import { filterPublicCollections } from "./public-status.js";
 import { FALLBACK_ARTICLE_ITEMS, FALLBACK_BOOKS } from "../fallback-data.js";
+import { cacheCategories, isValidCategoryId } from "./category-store.js";
 import {
     LIST_CACHE_TTL_MS,
     PRIORITY_BACKGROUND,
+    PRIORITY_FOREGROUND,
     PRIORITY_NORMAL,
     PUBLIC_COLLECTIONS_CACHE_KEY,
     checkIsRateLimited,
     compactListItemForCache,
+    computeMaxUpdatedAtMillis,
     dedupeInFlight,
     enqueueFirestoreTask,
     getResolvedImageUrlCache,
     indexArticleSlugs,
+    invalidatePublicContentCaches,
     markFirestoreRateLimited,
+    normalizeVersionToken,
     queuedFirestoreFetch,
     readArticlesListCache,
     readTtlCache,
     saveResolvedImageUrlCache,
+    saveStoredContentMeta,
     writeTtlCache
 } from "./firestore-cache.js";
 
@@ -133,10 +139,11 @@ function buildNormalizedListRecord(rawDoc, id, collectionName) {
     const inlineLimit = isBookListRecord(rawDoc, collectionName)
         ? BOOK_INLINE_IMAGE_LIST_LIMIT
         : INLINE_IMAGE_LIST_LIMIT;
+    const versionSeed = rawDoc?.updatedAt || rawDoc?.updateTime || rawDoc?.publishedAt || rawDoc?.createdAt || "";
     const preResolvedImage = getArticleImageUrl(rawDoc, "");
     if (preResolvedImage && id && collectionName) {
-        rememberResolvedDocSource(`${collectionName}:${id}`, preResolvedImage);
-        saveResolvedImageUrlCache(collectionName, id, preResolvedImage);
+        rememberResolvedDocSource(`${collectionName}:${id}`, preResolvedImage, versionSeed);
+        saveResolvedImageUrlCache(collectionName, id, preResolvedImage, versionSeed);
     }
     const imageState = inspectDocImageState(rawDoc, inlineLimit);
     const data = stripListHeavyFields(rawDoc, inlineLimit);
@@ -408,37 +415,158 @@ function persistPublicCollectionsCache(payload) {
     return writeTtlCache(PUBLIC_COLLECTIONS_CACHE_KEY, metadataOnly, { maxBytes: 900 * 1024 });
 }
 
+export function invalidatePublicCollectionsCache() {
+    publicCollectionsCache = null;
+    publicCollectionsPromise = null;
+    resolvedDocSources.clear();
+    imageSourcePromises.clear();
+    invalidatePublicContentCaches();
+}
+
+export async function fetchContentMetaVersion({ signal, isTestRunner = false } = {}) {
+    if (isTestRunner || checkIsRateLimited({ scope: "normal" })) return null;
+    return dedupeInFlight("firestore:settings:meta", async () => {
+        try {
+            const url = `${REST_BASE}/settings/meta?key=${encodeURIComponent(firebaseConfig.apiKey)}`;
+            const response = await queuedFirestoreFetch(
+                url,
+                { cache: "no-store", signal },
+                {
+                    priority: PRIORITY_FOREGROUND,
+                    dedupeKey: "",
+                    max429Retries: 0,
+                    max5xxRetries: 0,
+                    bypassRateLimit: false
+                }
+            );
+            if (response.status === 404) {
+                return { articlesVersion: 0, versionTs: 0, metaUpdatedAtMs: 0, exists: false };
+            }
+            if (response.status === 429) {
+                markFirestoreRateLimited(30000, { scope: "normal" });
+                return null;
+            }
+            if (!response.ok) return null;
+            const docJson = await response.json();
+            const fields = decodeFields(docJson.fields || {});
+            const articlesVersion = Number(fields.articlesVersion) || 0;
+            const versionTs = Number(fields.versionTs) || 0;
+            const metaUpdatedAtMs = Number(normalizeVersionToken(fields.updatedAt || "")) || versionTs || 0;
+            return {
+                articlesVersion,
+                versionTs,
+                metaUpdatedAtMs,
+                exists: true
+            };
+        } catch (_) {
+            return null;
+        }
+    });
+}
+
+function isCachedVersionStale(cachedPayload, remoteMeta) {
+    if (!cachedPayload || typeof cachedPayload !== "object") return true;
+    if (!remoteMeta) return false;
+    const hasRecordedVersion = cachedPayload.metaVersion !== undefined && cachedPayload.metaVersion !== null;
+    if (!hasRecordedVersion) return true;
+    if (remoteMeta.exists) {
+        if ((Number(cachedPayload.metaVersion) || 0) !== remoteMeta.articlesVersion) return true;
+        if (remoteMeta.metaUpdatedAtMs > (Number(cachedPayload.metaUpdatedAtMs) || 0)) return true;
+        if (remoteMeta.versionTs > (Number(cachedPayload.versionTs) || 0)) return true;
+    }
+    return false;
+}
+
+function normalizeFeedCategory(cat) {
+    if (!cat || typeof cat !== "object") return null;
+    const id = String(cat.id || cat.slug || "").trim().toLowerCase();
+    const slug = String(cat.slug || id).trim().toLowerCase();
+    const name = String(cat.name || "").trim();
+    if (!name || !slug || slug === "general" || !isValidCategoryId(slug)) return null;
+    return {
+        id: id || slug,
+        slug,
+        name,
+        order: Number.isFinite(Number(cat.order)) ? Number(cat.order) : 0,
+        visible: cat.visible !== false
+    };
+}
+
+async function fetchHomeFeedEndpoint({ signal, versionTag = "", forceRefresh = false } = {}) {
+    try {
+        const query = versionTag
+            ? `?v=${encodeURIComponent(versionTag)}`
+            : (forceRefresh ? `?v=${Date.now()}` : "");
+        const res = await fetch(`/api/home-feed${query}`, {
+            headers: { Accept: "application/json" },
+            cache: forceRefresh || versionTag ? "no-store" : "default",
+            signal
+        });
+        if (!res.ok) return null;
+        const contentType = String(res.headers?.get?.("content-type") || "").toLowerCase();
+        if (!contentType.includes("application/json")) return null;
+        const json = await res.json();
+        if (!json || !Array.isArray(json.articles) || json.articles.length === 0) return null;
+        return json;
+    } catch (_) {
+        return null;
+    }
+}
+
 export async function fetchPublicCollections(options = {}) {
-    const forceRefresh = Boolean(options?.forceRefresh);
+    let forceRefresh = Boolean(options?.forceRefresh);
     const isTestRunner = typeof window !== "undefined" && Boolean(window.mocha);
-    if (!forceRefresh && publicCollectionsCache &&
+    const hasHttpOrigin = typeof window !== "undefined" &&
+        typeof location !== "undefined" &&
+        /^https?:$/i.test(String(location?.protocol || ""));
+
+    const hasCachedInMem = Boolean(
+        publicCollectionsCache &&
         ((publicCollectionsCache.articles?.length > 0 && publicCollectionsCache.books?.length > 0 &&
           publicCollectionsCache.articlesLive !== false && publicCollectionsCache.booksLive !== false &&
           !isSyntheticFallbackArticleCollection(publicCollectionsCache.articles)) ||
-            checkIsRateLimited({ scope: "normal" }))) {
-        return publicCollectionsCache;
-    }
-    if (!forceRefresh && !isTestRunner) {
-        const isLimited = checkIsRateLimited({ scope: "normal" });
-        const persisted = readTtlCache(PUBLIC_COLLECTIONS_CACHE_KEY, LIST_CACHE_TTL_MS, {
+            checkIsRateLimited({ scope: "normal" }))
+    );
+    const persistedCheck = (!forceRefresh && !isTestRunner && !hasCachedInMem)
+        ? readTtlCache(PUBLIC_COLLECTIONS_CACHE_KEY, LIST_CACHE_TTL_MS, {
             validate: val => {
                 if (!val) return false;
+                const isLimited = checkIsRateLimited({ scope: "normal" });
                 const hasArticles = Array.isArray(val.articles) && val.articles.length > 0;
                 const hasBooks = Array.isArray(val.books) && val.books.length > 0;
                 if (isLimited) return hasArticles || hasBooks;
                 return hasArticles && hasBooks && val.articlesLive !== false && val.booksLive !== false &&
                     !isSyntheticFallbackArticleCollection(val.articles);
             }
-        });
-        if (persisted?.data) {
-            const filteredCached = filterPublicCollections(persisted.data.articles, persisted.data.books);
+        })
+        : null;
+    const hasWarmCache = hasCachedInMem || Boolean(persistedCheck?.data);
+
+    // Only check settings/meta before fetching if we have a warm cache to validate (or non-HTTP / test env).
+    // On a cold HTTP browser visit, go straight to /api/home-feed in 1 single roundtrip with zero waterfall.
+    const remoteMeta = (!forceRefresh && !isTestRunner && (hasWarmCache || !hasHttpOrigin))
+        ? await fetchContentMetaVersion({ isTestRunner }).catch(() => null)
+        : null;
+
+    if (!forceRefresh && hasCachedInMem) {
+        if (!isCachedVersionStale(publicCollectionsCache, remoteMeta)) {
+            return publicCollectionsCache;
+        }
+        invalidatePublicCollectionsCache();
+        forceRefresh = true;
+    }
+    if (!forceRefresh && !isTestRunner && persistedCheck?.data) {
+        if (!isCachedVersionStale(persistedCheck.data, remoteMeta)) {
+            const filteredCached = filterPublicCollections(persistedCheck.data.articles, persistedCheck.data.books);
             publicCollectionsCache = {
-                ...persisted.data,
+                ...persistedCheck.data,
                 articles: filteredCached.articles,
                 books: filteredCached.books
             };
             return publicCollectionsCache;
         }
+        invalidatePublicCollectionsCache();
+        forceRefresh = true;
     }
     if (!forceRefresh && publicCollectionsPromise) return publicCollectionsPromise;
 
@@ -447,6 +575,53 @@ export async function fetchPublicCollections(options = {}) {
         const controller = new AbortController();
         const timeout = setTimeout(() => controller.abort(), 15000);
         try {
+            if (hasHttpOrigin && !isTestRunner) {
+                const versionTag = remoteMeta?.exists
+                    ? `${remoteMeta.articlesVersion || 0}_${remoteMeta.versionTs || remoteMeta.metaUpdatedAtMs || 0}`
+                    : "";
+                const edgeFeed = await fetchHomeFeedEndpoint({
+                    signal: controller.signal,
+                    versionTag,
+                    forceRefresh
+                });
+                if (edgeFeed) {
+                    const edgeArticles = Array.isArray(edgeFeed.articles) ? edgeFeed.articles : [];
+                    const edgeBooks = Array.isArray(edgeFeed.books) ? edgeFeed.books : [];
+                    const filteredCollections = filterPublicCollections(edgeArticles, edgeBooks);
+                    if (Array.isArray(edgeFeed.categories) && edgeFeed.categories.length > 0) {
+                        const normalizedCats = edgeFeed.categories.map(normalizeFeedCategory).filter(Boolean);
+                        if (normalizedCats.length > 0) cacheCategories(normalizedCats);
+                    }
+                    const maxUpdatedAtMs = Number(edgeFeed.maxUpdatedAtMs) ||
+                        computeMaxUpdatedAtMillis([...filteredCollections.articles, ...filteredCollections.books]);
+                    const payload = {
+                        ...filteredCollections,
+                        hasFirestoreContent: edgeArticles.length > 0 || edgeBooks.length > 0,
+                        articlesLive: filteredCollections.articles.length > 0,
+                        booksLive: filteredCollections.books.length > 0,
+                        articlesFromFallback: false,
+                        booksFromFallback: false,
+                        metaVersion: Number(edgeFeed.metaVersion ?? remoteMeta?.articlesVersion) || 0,
+                        versionTs: Number(edgeFeed.versionTs ?? remoteMeta?.versionTs) || 0,
+                        metaUpdatedAtMs: Number(edgeFeed.metaUpdatedAtMs ?? remoteMeta?.metaUpdatedAtMs) || 0,
+                        maxUpdatedAtMs,
+                        edgeCategories: Array.isArray(edgeFeed.categories) ? edgeFeed.categories.map(normalizeFeedCategory).filter(Boolean) : [],
+                        edgeAuthors: Array.isArray(edgeFeed.authors) ? edgeFeed.authors : []
+                    };
+                    publicCollectionsCache = payload;
+                    persistPublicCollectionsCache(payload);
+                    saveStoredContentMeta({
+                        articlesVersion: payload.metaVersion,
+                        versionTs: payload.versionTs,
+                        metaUpdatedAtMs: payload.metaUpdatedAtMs,
+                        maxUpdatedAtMs
+                    });
+                    indexArticleSlugs([...payload.articles, ...payload.books]);
+                    return payload;
+                }
+            }
+
+            const liveMeta = remoteMeta || (!isTestRunner ? await fetchContentMetaVersion({ signal: controller.signal, isTestRunner }).catch(() => null) : null);
             const [articlesResult, booksResult] = await Promise.allSettled([
                 fetchCollectionWithCache("articles", controller.signal),
                 fetchCollectionWithCache("books", controller.signal)
@@ -496,13 +671,18 @@ export async function fetchPublicCollections(options = {}) {
             const hasPersistableContent = hasPersistableArticles || hasPersistableBooks;
 
             const filteredCollections = filterPublicCollections(articles, books);
+            const maxUpdatedAtMs = computeMaxUpdatedAtMillis([...filteredCollections.articles, ...filteredCollections.books]);
             const payload = {
                 ...filteredCollections,
                 hasFirestoreContent: articles.length > 0 || books.length > 0,
                 articlesLive: articlesLiveSuccess,
                 booksLive: booksLiveSuccess,
                 articlesFromFallback,
-                booksFromFallback
+                booksFromFallback,
+                metaVersion: liveMeta?.articlesVersion ?? 0,
+                versionTs: liveMeta?.versionTs ?? 0,
+                metaUpdatedAtMs: liveMeta?.metaUpdatedAtMs ?? 0,
+                maxUpdatedAtMs
             };
             if (payload.hasFirestoreContent) {
                 publicCollectionsCache = payload;
@@ -512,6 +692,12 @@ export async function fetchPublicCollections(options = {}) {
                             ...payload,
                             articles: hasPersistableArticles ? payload.articles : [],
                             books: hasPersistableBooks ? payload.books : []
+                        });
+                        saveStoredContentMeta({
+                            articlesVersion: payload.metaVersion,
+                            versionTs: payload.versionTs,
+                            metaUpdatedAtMs: payload.metaUpdatedAtMs,
+                            maxUpdatedAtMs
                         });
                     }
                     indexArticleSlugs([...payload.articles, ...payload.books]);
@@ -672,27 +858,46 @@ async function getObjectUrl(key, dataUrl) {
     }
 }
 
-function rememberResolvedDocSource(cacheKey, source) {
+function rememberResolvedDocSource(cacheKey, source, updatedAt = "") {
     if (!cacheKey || !source) return;
     if (resolvedDocSources.size >= MAX_RESOLVED_DOC_SOURCES) {
         const oldestKey = resolvedDocSources.keys().next().value;
         if (oldestKey !== undefined) resolvedDocSources.delete(oldestKey);
     }
-    resolvedDocSources.set(cacheKey, source);
+    resolvedDocSources.set(cacheKey, {
+        url: source,
+        updatedAt: normalizeVersionToken(updatedAt)
+    });
 }
 
-function fetchImageFromDocument(collectionName, documentId) {
+function getRememberedResolvedDocSource(cacheKey, expectedUpdatedAt = "") {
+    const entry = resolvedDocSources.get(cacheKey);
+    if (!entry) return "";
+    if (typeof entry === "string") {
+        return expectedUpdatedAt ? "" : entry;
+    }
+    const expectedToken = normalizeVersionToken(expectedUpdatedAt);
+    if (expectedToken && entry.updatedAt && expectedToken !== entry.updatedAt) {
+        return "";
+    }
+    return entry.url || "";
+}
+
+function fetchImageFromDocument(collectionName, documentId, expectedUpdatedAt = "") {
     if (!collectionName || !documentId) return "";
     const cacheKey = `${collectionName}:${documentId}`;
-    if (resolvedDocSources.has(cacheKey)) {
-        return Promise.resolve(resolvedDocSources.get(cacheKey));
+    const expectedToken = normalizeVersionToken(expectedUpdatedAt);
+    const inMemory = getRememberedResolvedDocSource(cacheKey, expectedToken);
+    if (inMemory) {
+        return Promise.resolve(inMemory);
     }
-    const persistedImage = getResolvedImageUrlCache(collectionName, documentId);
+    const persistedImage = getResolvedImageUrlCache(collectionName, documentId, expectedToken);
     if (persistedImage) {
-        rememberResolvedDocSource(cacheKey, persistedImage);
+        rememberResolvedDocSource(cacheKey, persistedImage, expectedToken);
         return Promise.resolve(persistedImage);
     }
-    if (imageSourcePromises.has(cacheKey)) return imageSourcePromises.get(cacheKey);
+    const requestKey = expectedToken ? `${cacheKey}:${expectedToken}` : cacheKey;
+    if (imageSourcePromises.has(requestKey)) return imageSourcePromises.get(requestKey);
 
     if (checkIsRateLimited({ scope: "background" })) {
         const err = new Error("Firestore image read skipped during 429 cooldown.");
@@ -704,7 +909,7 @@ function fetchImageFromDocument(collectionName, documentId) {
         const controller = new AbortController();
         const timeout = setTimeout(() => controller.abort(), 12000);
         try {
-            const mask = IMAGE_FIELDS.map(field => `mask.fieldPaths=${encodeURIComponent(field)}`).join("&");
+            const mask = [...IMAGE_FIELDS, "updatedAt", "createdAt"].map(field => `mask.fieldPaths=${encodeURIComponent(field)}`).join("&");
             const url = `${REST_BASE}/${encodeURIComponent(collectionName)}/${encodeURIComponent(documentId)}?key=${encodeURIComponent(firebaseConfig.apiKey)}&${mask}`;
             const response = await enqueueFirestoreTask(
                 () => fetch(url, { signal: controller.signal }),
@@ -718,10 +923,12 @@ function fetchImageFromDocument(collectionName, documentId) {
             }
             if (!response.ok) throw new Error(`Firestore image read failed (${response.status}).`);
             const document = await response.json();
-            const resolved = getArticleImageUrl(decodeFields(document.fields || {}), "");
+            const decodedDoc = decodeFields(document.fields || {});
+            const resolved = getArticleImageUrl(decodedDoc, "");
+            const docUpdatedSeed = decodedDoc.updatedAt || decodedDoc.createdAt || expectedToken;
             if (resolved) {
-                rememberResolvedDocSource(cacheKey, resolved);
-                saveResolvedImageUrlCache(collectionName, documentId, resolved);
+                rememberResolvedDocSource(cacheKey, resolved, docUpdatedSeed);
+                saveResolvedImageUrlCache(collectionName, documentId, resolved, docUpdatedSeed);
             }
             return resolved;
         } finally {
@@ -729,13 +936,13 @@ function fetchImageFromDocument(collectionName, documentId) {
         }
     })();
 
-    imageSourcePromises.set(cacheKey, imageRequest);
+    imageSourcePromises.set(requestKey, imageRequest);
     imageRequest.then(
         () => {
-            if (imageSourcePromises.get(cacheKey) === imageRequest) imageSourcePromises.delete(cacheKey);
+            if (imageSourcePromises.get(requestKey) === imageRequest) imageSourcePromises.delete(requestKey);
         },
         () => {
-            if (imageSourcePromises.get(cacheKey) === imageRequest) imageSourcePromises.delete(cacheKey);
+            if (imageSourcePromises.get(requestKey) === imageRequest) imageSourcePromises.delete(requestKey);
         }
     );
     return imageRequest;
@@ -766,16 +973,17 @@ function getFallbackDocumentRefs(image) {
 
 async function fetchImageField(image) {
     const fallbackRefs = getFallbackDocumentRefs(image);
+    const expectedUpdated = image?.dataset?.nuqthaImageUpdated || "";
     let lastError = null;
 
     if (checkIsRateLimited({ scope: "background" })) {
         const primaryKey = `${image?.dataset?.nuqthaImageCollection}:${image?.dataset?.nuqthaImageDoc}`;
-        const cachedPrimary = resolvedDocSources.get(primaryKey) || getResolvedImageUrlCache(image?.dataset?.nuqthaImageCollection, image?.dataset?.nuqthaImageDoc);
+        const cachedPrimary = getRememberedResolvedDocSource(primaryKey, expectedUpdated) || getResolvedImageUrlCache(image?.dataset?.nuqthaImageCollection, image?.dataset?.nuqthaImageDoc, expectedUpdated);
         if (cachedPrimary) return cachedPrimary;
 
         for (const ref of fallbackRefs) {
             const fallbackKey = `${ref.collectionName}:${ref.documentId}`;
-            const cachedFallback = resolvedDocSources.get(fallbackKey) || getResolvedImageUrlCache(ref.collectionName, ref.documentId);
+            const cachedFallback = getRememberedResolvedDocSource(fallbackKey, expectedUpdated) || getResolvedImageUrlCache(ref.collectionName, ref.documentId, expectedUpdated);
             if (cachedFallback) return cachedFallback;
         }
 
@@ -788,7 +996,8 @@ async function fetchImageField(image) {
     try {
         const source = await fetchImageFromDocument(
             image.dataset.nuqthaImageCollection,
-            image.dataset.nuqthaImageDoc
+            image.dataset.nuqthaImageDoc,
+            expectedUpdated
         );
         if (source) return source;
     } catch (error) {
@@ -796,7 +1005,7 @@ async function fetchImageField(image) {
         if (error?.isRateLimited || checkIsRateLimited({ scope: "background" })) {
             for (const ref of fallbackRefs) {
                 const fallbackKey = `${ref.collectionName}:${ref.documentId}`;
-                const cached = resolvedDocSources.get(fallbackKey) || getResolvedImageUrlCache(ref.collectionName, ref.documentId);
+                const cached = getRememberedResolvedDocSource(fallbackKey, expectedUpdated) || getResolvedImageUrlCache(ref.collectionName, ref.documentId, expectedUpdated);
                 if (cached) return cached;
             }
             throw error;
@@ -808,12 +1017,12 @@ async function fetchImageField(image) {
     for (const ref of fallbackRefs) {
         if (checkIsRateLimited({ scope: "background" })) {
             const fallbackKey = `${ref.collectionName}:${ref.documentId}`;
-            const cached = resolvedDocSources.get(fallbackKey) || getResolvedImageUrlCache(ref.collectionName, ref.documentId);
+            const cached = getRememberedResolvedDocSource(fallbackKey, expectedUpdated) || getResolvedImageUrlCache(ref.collectionName, ref.documentId, expectedUpdated);
             if (cached) return cached;
             break;
         }
         try {
-            const fallbackSource = await fetchImageFromDocument(ref.collectionName, ref.documentId);
+            const fallbackSource = await fetchImageFromDocument(ref.collectionName, ref.documentId, expectedUpdated);
             if (fallbackSource) return fallbackSource;
         } catch (error) {
             lastError = error;
@@ -1063,6 +1272,10 @@ function handleImageError(image) {
 
 function revealImage(image, source) {
     image.hidden = false;
+    const versionSeed = image?.dataset?.nuqthaImageUpdated || "";
+    const resolvedSrc = (source && /^https?:\/\//i.test(source) && versionSeed)
+        ? appendImageVersionParam(source, versionSeed)
+        : source;
     image.addEventListener("load", () => {
         image.dataset.nuqthaImageRetryCount = "0";
         delete image.dataset.nuqthaImageRetryExhausted;
@@ -1072,8 +1285,8 @@ function revealImage(image, source) {
         setSlotLoaded(image);
     }, { once: true });
     image.addEventListener("error", () => handleImageError(image), { once: true });
-    rememberImageSource(image, source);
-    image.src = source;
+    rememberImageSource(image, resolvedSrc);
+    image.src = resolvedSrc;
 }
 
 function enqueueImage(image) {
@@ -1098,13 +1311,14 @@ function processNext() {
         while (queue.length) {
             const image = queue.shift();
             if (!image?.isConnected) continue;
+            const expectedUpdated = image.dataset.nuqthaImageUpdated || "";
             const primaryKey = `${image.dataset.nuqthaImageCollection}:${image.dataset.nuqthaImageDoc}`;
-            let cachedSource = resolvedDocSources.get(primaryKey) || getResolvedImageUrlCache(image.dataset.nuqthaImageCollection, image.dataset.nuqthaImageDoc);
+            let cachedSource = getRememberedResolvedDocSource(primaryKey, expectedUpdated) || getResolvedImageUrlCache(image.dataset.nuqthaImageCollection, image.dataset.nuqthaImageDoc, expectedUpdated);
             if (!cachedSource) {
                 const fallbackRefs = getFallbackDocumentRefs(image);
                 for (const ref of fallbackRefs) {
                     const fallbackKey = `${ref.collectionName}:${ref.documentId}`;
-                    const cached = resolvedDocSources.get(fallbackKey) || getResolvedImageUrlCache(ref.collectionName, ref.documentId);
+                    const cached = getRememberedResolvedDocSource(fallbackKey, expectedUpdated) || getResolvedImageUrlCache(ref.collectionName, ref.documentId, expectedUpdated);
                     if (cached) {
                         cachedSource = cached;
                         break;
@@ -1116,7 +1330,7 @@ function processNext() {
                 (async () => {
                     let resolvedSource = cachedSource;
                     if (/^data:image\//i.test(cachedSource)) {
-                        const key = `${image.dataset.nuqthaImageCollection}:${image.dataset.nuqthaImageDoc}:${image.dataset.nuqthaImageUpdated || ""}`;
+                        const key = `${image.dataset.nuqthaImageCollection}:${image.dataset.nuqthaImageDoc}:${expectedUpdated}`;
                         resolvedSource = await getObjectUrl(key, cachedSource);
                     }
                     if (image.isConnected) revealImage(image, resolvedSource);
@@ -1170,15 +1384,16 @@ function processNext() {
 function getImmediateCachedSourceForImage(image) {
     const col = image?.dataset?.nuqthaImageCollection;
     const docId = image?.dataset?.nuqthaImageDoc;
+    const expectedUpdated = image?.dataset?.nuqthaImageUpdated || "";
     if (col && docId) {
         const primaryKey = `${col}:${docId}`;
-        const direct = resolvedDocSources.get(primaryKey) || getResolvedImageUrlCache(col, docId);
+        const direct = getRememberedResolvedDocSource(primaryKey, expectedUpdated) || getResolvedImageUrlCache(col, docId, expectedUpdated);
         if (direct) return direct;
     }
     const fallbackRefs = getFallbackDocumentRefs(image);
     for (const ref of fallbackRefs) {
         const key = `${ref.collectionName}:${ref.documentId}`;
-        const cached = resolvedDocSources.get(key) || getResolvedImageUrlCache(ref.collectionName, ref.documentId);
+        const cached = getRememberedResolvedDocSource(key, expectedUpdated) || getResolvedImageUrlCache(ref.collectionName, ref.documentId, expectedUpdated);
         if (cached) return cached;
     }
     return "";

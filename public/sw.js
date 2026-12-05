@@ -1,4 +1,4 @@
-const CACHE = "nuqtha-shell-v11";
+const CACHE = "nuqtha-shell-v12";
 const OFFLINE = "/offline.html";
 const CODE_ASSET_REGEX = /\.(?:m?js|css|json|webmanifest)$/i;
 const BYPASS_PATH_REGEX = /^\/(?:@vite|@fs|@id|@react-refresh|node_modules|__vite|api\/)/;
@@ -53,19 +53,16 @@ self.addEventListener("fetch", (event) => {
   if (isFirebaseStorage || isExternalImage) {
     event.respondWith((async () => {
       const cache = await caches.open(CACHE);
-      const cached = await cache.match(request);
-      const networkUpdate = fetch(request).then(async (response) => {
-        if (response && (response.ok || response.type === "opaque")) {
-          cache.put(request, response.clone());
+      try {
+        const networkResponse = await fetch(request);
+        if (networkResponse && (networkResponse.ok || networkResponse.type === "opaque")) {
+          event.waitUntil(cache.put(request, networkResponse.clone()).catch(() => {}));
         }
-        return response;
-      }).catch(() => null);
-
-      if (cached) {
-        event.waitUntil(networkUpdate);
-        return cached;
+        return networkResponse;
+      } catch (_) {
+        const cached = await cache.match(request);
+        return cached || Response.error();
       }
-      return (await networkUpdate) || cached;
     })());
     return;
   }
@@ -95,28 +92,17 @@ self.addEventListener("fetch", (event) => {
         ? "/article.html"
         : (isAuthorRoute ? "/author.html" : "/index.html");
       const cache = await caches.open(CACHE);
-      const cachedShell = await cache.match(shellUrl);
 
-      const networkFetch = fetch(request).then(async (networkResponse) => {
+      try {
+        const networkResponse = await fetch(request);
         if (networkResponse && networkResponse.ok) {
           await cache.put(shellUrl, networkResponse.clone()).catch(() => {});
-          return networkResponse;
         }
-        return null;
-      }).catch(() => null);
-
-      if (cachedShell) {
-        const quickNetwork = await Promise.race([
-          networkFetch,
-          new Promise((resolve) => setTimeout(() => resolve(null), 350))
-        ]);
-        if (quickNetwork) return quickNetwork;
-        event.waitUntil(networkFetch);
-        return cachedShell;
+        return networkResponse;
+      } catch (_) {
+        const cachedShell = await cache.match(shellUrl);
+        return cachedShell || caches.match(OFFLINE);
       }
-
-      const networkResponse = await networkFetch;
-      return networkResponse || caches.match(OFFLINE);
     })());
     return;
   }
@@ -145,16 +131,16 @@ self.addEventListener("fetch", (event) => {
 
   event.respondWith((async () => {
     const cache = await caches.open(CACHE);
-    const cached = await cache.match(request);
-    const networkUpdate = fetch(request).then(async (response) => {
-      if (response && response.ok) cache.put(request, response.clone());
-      return response;
-    }).catch(() => null);
-    if (cached) {
-      event.waitUntil(networkUpdate);
-      return cached;
+    try {
+      const networkResponse = await fetch(request);
+      if (networkResponse && networkResponse.ok) {
+        event.waitUntil(cache.put(request, networkResponse.clone()).catch(() => {}));
+      }
+      return networkResponse;
+    } catch (_) {
+      const cached = await cache.match(request);
+      return cached || Response.error();
     }
-    return (await networkUpdate) || Response.error();
   })());
 });
 

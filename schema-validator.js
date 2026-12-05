@@ -519,6 +519,36 @@ export function getHomeCardImageUrl(item, fallback = "") {
     return safeFallback && !/^data:/i.test(safeFallback) ? safeFallback : "/article-placeholder.svg";
 }
 
+export function appendImageVersionParam(url, versionSeed) {
+    if (typeof url !== "string") return "";
+    const trimmed = url.trim();
+    if (!trimmed || /^data:/i.test(trimmed) || /^blob:/i.test(trimmed) || isCoverPlaceholder(trimmed)) {
+        return trimmed;
+    }
+    const millis = parseTimestampMillis(versionSeed);
+    const token = millis > 0
+        ? String(millis)
+        : (typeof versionSeed === "number" && Number.isFinite(versionSeed) && versionSeed > 0
+            ? String(Math.floor(versionSeed))
+            : (typeof versionSeed === "string"
+                ? versionSeed.trim().replace(/[^A-Za-z0-9_-]/g, "")
+                : ""));
+    if (!token) return trimmed;
+
+    const hashIndex = trimmed.indexOf("#");
+    const hash = hashIndex >= 0 ? trimmed.slice(hashIndex) : "";
+    const withoutHash = hashIndex >= 0 ? trimmed.slice(0, hashIndex) : trimmed;
+    const queryIndex = withoutHash.indexOf("?");
+    if (queryIndex < 0) {
+        return `${withoutHash}?v=${encodeURIComponent(token)}${hash}`;
+    }
+    const base = withoutHash.slice(0, queryIndex);
+    const params = new URLSearchParams(withoutHash.slice(queryIndex + 1));
+    params.set("v", token);
+    const serialized = params.toString();
+    return `${base}${serialized ? `?${serialized}` : ""}${hash}`;
+}
+
 /**
  * Validate HTTP/HTTPS URL
  * Prevents javascript: or data: pseudo-protocol code execution.
@@ -787,7 +817,9 @@ export function normalizeArticleDoc(rawDoc, docId = "") {
             tags: [],
             type: "ARTICLE",
             date: "",
-            createdAt: null
+            createdAt: null,
+            updatedAt: null,
+            publishedAt: null
         };
     }
 
@@ -886,9 +918,11 @@ export function normalizeArticleDoc(rawDoc, docId = "") {
             ? (rawType === "free" || rawType === "premium" ? rawType.toUpperCase() : "BOOK")
             : (rawDoc.type || "ARTICLE");
 
-    // Normalizing createdAt timestamp
+    // Normalizing createdAt and updatedAt timestamps
     const createdAt = rawDoc.createdAt || rawDoc.createTime || null;
-    const date = sanitizeString(rawDoc.date, 30, formatDateSafe(createdAt, "Recent"));
+    const updatedAt = rawDoc.updatedAt || rawDoc.updateTime || null;
+    const publishedAt = rawDoc.publishedAt || null;
+    const date = sanitizeString(rawDoc.date, 30, formatDateSafe(createdAt || updatedAt, "Recent"));
     const isPremium = Boolean(rawDoc.isPremium === true || isBookCat || (Array.isArray(rawDoc.tags) && rawDoc.tags.some(t => String(t).toLowerCase().includes("premium"))));
     const price = !isNaN(rawDoc.price) && Number(rawDoc.price) >= 0 ? Number(rawDoc.price) : 0;
     const apkUrl = sanitizeUrl(rawDoc.apkUrl, "");
@@ -942,6 +976,8 @@ export function normalizeArticleDoc(rawDoc, docId = "") {
         price,
         apkUrl,
         date,
-        createdAt
+        createdAt,
+        updatedAt,
+        publishedAt
     };
 }

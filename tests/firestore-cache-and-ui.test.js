@@ -78,7 +78,7 @@ console.log("  [OK] article.html defines isChapter, slug lookup, queued fetches,
 
 const indexHtml = fs.readFileSync("index.html", "utf8");
 const swJs = fs.readFileSync("public/sw.js", "utf8");
-assert.ok(indexHtml.includes("./app.js?v=11") && swJs.includes("nuqtha-shell-v11"));
+assert.ok(indexHtml.includes("./app.js?v=12") && swJs.includes("nuqtha-shell-v12"));
 assert.ok(fs.existsSync("public/assets/malamukalile-cover.jpg"), "public/assets/malamukalile-cover.jpg must exist to prevent 404");
 assert.ok(fs.existsSync("public/assets/imamumaarude-jeevitham-cover.jpg"), "public/assets/imamumaarude-jeevitham-cover.jpg must exist");
 assert.ok(appJs.includes("fallbackBookPool") && appJs.includes("FALLBACK_BOOKS"), "app.js must fall back to FALLBACK_BOOKS when Firestore books list is rate-limited");

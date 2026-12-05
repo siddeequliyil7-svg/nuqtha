@@ -218,12 +218,14 @@ async function fetchAuthorsNetwork(db) {
             const slug = slugifyAuthor(d.slug || d.id || docName);
             const normName = cleanMalayalamText(docName);
 
-            // Prefer high-speed local asset photo for primary authors if Firestore photo is empty or base64
-            let photoUrl = d.photoUrl || "";
+            // Prefer high-speed local asset photo for primary authors and strip oversized inline base64 strings
+            let photoUrl = String(d.photoUrl || "").trim();
             if (!photoUrl || /^data:/i.test(photoUrl)) {
                 const primaryMatch = PRIMARY_AUTHORS.find(p => isAuthorMatch(docName, p.name) || isAuthorMatch(slug, p.slug));
                 if (primaryMatch && primaryMatch.photoUrl) {
                     photoUrl = primaryMatch.photoUrl;
+                } else if (/^data:/i.test(photoUrl) && photoUrl.length > 2048) {
+                    photoUrl = "";
                 }
             }
 

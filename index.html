@@ -43,15 +43,17 @@
     <meta name="twitter:description" content="A modern Malayalam personal publishing platform and newsroom with realtime articles, category feeds, reader mode, and admin publisher." />
     <meta name="twitter:image" content="https://nuqtha.vercel.app/og-cover.svg" />
 
-    <!-- Google Fonts Preconnect & Load (Noto Sans Malayalam, Manjari, Plus Jakarta Sans) -->
+    <!-- Google Fonts Preconnect & Async Load (trimmed needed weights + display=swap) -->
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link rel="preconnect" href="https://firebasestorage.googleapis.com">
     <link rel="preconnect" href="https://nuqtha-c0900.firebasestorage.app" crossorigin>
-    <link rel="preconnect" href="https://firestore.googleapis.com">
-    <link href="https://fonts.googleapis.com/css2?family=Anek+Malayalam:wght@100..800&family=Manjari:wght@400;700&family=Noto+Sans+Malayalam:wght@300;400;500;600;700;800;900&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-    
-    <link href="https://fonts.googleapis.com/css2?family=Noto+Serif:wght@400;700&family=Noto+Serif+Malayalam:wght@400;700&family=Amiri:wght@400;700&display=swap" rel="stylesheet">
+    <link rel="preload" as="style" href="https://fonts.googleapis.com/css2?family=Anek+Malayalam:wght@500;600;700;800&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap" onload="this.onload=null;this.rel='stylesheet'">
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Serif:wght@400;700&family=Noto+Serif+Malayalam:wght@400;700&family=Amiri:wght@400;700&display=swap" media="print" onload="this.media='all'">
+    <noscript>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Anek+Malayalam:wght@500;600;700;800&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap">
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Serif:wght@400;700&family=Noto+Serif+Malayalam:wght@400;700&family=Amiri:wght@400;700&display=swap">
+    </noscript>
     <meta name="color-scheme" content="light">
     <link rel="stylesheet" href="./tailwind.css">
 
@@ -109,10 +111,16 @@
         })();
     </script>
     <link rel="stylesheet" href="./styles.css">
-    <link rel="stylesheet" href="./hero.css">
-    <link rel="stylesheet" href="./src/app-experience.css">
-    <link rel="stylesheet" href="./src/install.css">
-    <link rel="stylesheet" href="./library.css">
+    <link rel="stylesheet" href="./hero.css" media="print" onload="this.media='all'">
+    <link rel="stylesheet" href="./src/app-experience.css" media="print" onload="this.media='all'">
+    <link rel="stylesheet" href="./src/install.css" media="print" onload="this.media='all'">
+    <link rel="stylesheet" href="./library.css" media="print" onload="this.media='all'">
+    <noscript>
+        <link rel="stylesheet" href="./hero.css">
+        <link rel="stylesheet" href="./src/app-experience.css">
+        <link rel="stylesheet" href="./src/install.css">
+        <link rel="stylesheet" href="./library.css">
+    </noscript>
     <script type="module" src="./js/ui-safe.js"></script>
 </head>
 <body class="home-page bg-[var(--bg)] text-[var(--text)] antialiased selection:bg-[#b4532c] selection:text-white min-h-screen flex flex-col">
@@ -129,9 +137,9 @@
                             <div class="w-20 h-5 rounded-lg bg-black/10 dark:bg-white/10 animate-pulse"></div>
                         </div>
                         <div class="ml-auto flex items-center justify-end gap-1.5 sm:gap-2">
-                            <div class="w-9 h-9 rounded-full bg-black/10 dark:bg-white/10 animate-pulse"></div>
-                            <div class="w-9 h-9 rounded-full bg-black/10 dark:bg-white/10 animate-pulse"></div>
-                            <div class="w-9 h-9 rounded-full bg-black/10 dark:bg-white/10 animate-pulse"></div>
+                            <div class="w-7 h-7 sm:w-9 sm:h-9 rounded-full bg-black/10 dark:bg-white/10 animate-pulse"></div>
+                            <div class="w-7 h-7 sm:w-9 sm:h-9 rounded-full bg-black/10 dark:bg-white/10 animate-pulse"></div>
+                            <div class="w-7 h-7 sm:w-9 sm:h-9 rounded-full bg-black/10 dark:bg-white/10 animate-pulse"></div>
                         </div>
                     </div>
                     <div class="w-full flex items-center justify-center gap-3 pt-2 mt-2 border-t border-[var(--border)]/40 dark:border-white/10">
@@ -518,7 +526,7 @@
     <!-- App Module -->
     <script type="module" src="./js/category-link.js"></script>
     <script type="module" src="./hero.js"></script>
-    <script type="module" src="./app.js?v=11"></script>
+    <script type="module" src="./app.js?v=12"></script>
 <script id="theme-sync-script">
         (function() {
             function syncTheme() {

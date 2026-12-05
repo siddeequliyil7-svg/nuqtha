@@ -7,7 +7,7 @@ export { FALLBACK_ARTICLES, FALLBACK_BOOKS };
  * Protected by Strict Schema Validator & Safe Fallbacks
  */
 import { db, doc, getDoc } from "./firebase-config.js";
-import { normalizeArticleDoc, parseTimestampMillis, getStoryUrl, getArticleImageUrl, getHomeCardImageUrl, sanitizeCategory } from "./schema-validator.js";
+import { appendImageVersionParam, normalizeArticleDoc, parseTimestampMillis, getStoryUrl, getArticleImageUrl, getHomeCardImageUrl, sanitizeCategory } from "./schema-validator.js";
 import { fetchArticleSearchContent, fetchPublicCollections, getDeferredImageAttributes, installLazyFirestoreImages, scanImages, stripListHeavyFields, waitForContainerImages } from "./js/public-image-loader.js";
 import { filterPublicCollections, isExcludedPublicRecord, isPubliclyPublished } from "./js/public-status.js";
 import { syncReadingBg } from "./reading-theme.js";
@@ -15,11 +15,8 @@ import { getBookChapterIds } from "./book-data.js";
 import { getSiteOrigin, getAbsoluteUrl, updatePageMeta, PRIMARY_DOMAIN } from "./site-config.js";
 import { areSameBookByTitle, countBookChapters, filterAndSortChapters, prefetchBookPage, saveBookChapterListCache } from "./js/book-data.js";
 import { PRIMARY_AUTHORS, cleanMalayalamText, getAuthorsMap, getAuthorPhoto, slugifyAuthor } from "./js/author-service.js";
-import { initHeaderAuthUI } from "./js/auth-ui.js";
 import { categoryUrl, categoryTag, normalizeCategoryName, categorySlug, handleCategoryLinkClick } from "./js/category-link.js";
 import { getArticleCategoryId, getCachedCategories, getCategories, mergeCategoryOptions, slugifyCategory } from "./js/category-store.js";
-import { initInstall, registerServiceWorker, syncInstallItems } from "./src/install.js";
-import { initAppExperience, requestNotificationPermission } from "./src/app-experience.js";
 import {
     HOME_WARM_STORAGE_KEY,
     PUBLIC_COLLECTIONS_CACHE_KEY,
@@ -30,13 +27,36 @@ import {
     writeArticlesListCache
 } from "./js/firestore-cache.js";
 
-registerServiceWorker();
-initInstall();
-initAppExperience();
-if (typeof window.Notification !== "undefined") {
-    window.requestNUQTHANotifications = requestNotificationPermission;
+let deferredBootScheduled = false;
+function scheduleDeferredBootModules() {
+    if (deferredBootScheduled || typeof window === "undefined") return;
+    deferredBootScheduled = true;
+    const runDeferred = () => {
+        import("./js/auth-ui.js")
+            .then(({ initHeaderAuthUI }) => initHeaderAuthUI())
+            .catch(() => {});
+        import("./src/install.js")
+            .then(({ initInstall, registerServiceWorker, syncInstallItems }) => {
+                registerServiceWorker();
+                initInstall();
+                syncInstallItems();
+            })
+            .catch(() => {});
+        import("./src/app-experience.js")
+            .then(({ initAppExperience, requestNotificationPermission }) => {
+                initAppExperience();
+                if (typeof window.Notification !== "undefined") {
+                    window.requestNUQTHANotifications = requestNotificationPermission;
+                }
+            })
+            .catch(() => {});
+    };
+    if (typeof requestAnimationFrame === "function") {
+        requestAnimationFrame(() => setTimeout(runDeferred, 0));
+    } else {
+        setTimeout(runDeferred, 0);
+    }
 }
-syncInstallItems();
 
 void syncReadingBg();
 
@@ -55,19 +75,47 @@ const SYNTHETIC_FALLBACK_APP_IDS = new Set([
 
 installLazyFirestoreImages();
 
+function preloadLcpImage(rawUrl) {
+    if (!rawUrl || typeof document === "undefined" || !document.head) return;
+    if (/^data:|^blob:/i.test(rawUrl) || /(?:^|\/)(?:cover|article)-placeholder\.svg(?:[?#].*)?$/i.test(rawUrl)) return;
+    try {
+        const existing = document.head.querySelector('link[data-nuqtha-lcp-preload="true"]');
+        if (existing) {
+            if (existing.getAttribute("href") === rawUrl) return;
+            existing.setAttribute("href", rawUrl);
+            return;
+        }
+        const link = document.createElement("link");
+        link.rel = "preload";
+        link.as = "image";
+        link.href = rawUrl;
+        link.setAttribute("fetchpriority", "high");
+        link.setAttribute("data-nuqtha-lcp-preload", "true");
+        document.head.appendChild(link);
+    } catch (_) {}
+}
+
 function buildCardImageMarkup(item, className, alt, width, height, eager = false, fallbackUrl = "") {
     const isBook = isBookEntity(item);
     const rawUrl = width <= 600 ? getHomeCardImageUrl(item, "") : getArticleImageUrl(item, "");
+    const versionSeed = item?.updatedAt || item?.publishedAt || item?.createdAt || "";
+    const versionedRawUrl = rawUrl ? appendImageVersionParam(rawUrl, versionSeed) : "";
     const deferredAttributes = getDeferredImageAttributes(item);
     const safeFallback = isBook
         ? (fallbackUrl || "/cover-placeholder.svg")
         : (/(?:^|\/)(?:cover|article)-placeholder\.svg(?:[?#].*)?$/i.test(String(fallbackUrl || "")) ? "" : fallbackUrl);
-    const imageUrl = rawUrl || (deferredAttributes ? "" : safeFallback);
+    const imageUrl = versionedRawUrl || (deferredAttributes ? "" : safeFallback);
     if (!imageUrl && !deferredAttributes) return "";
 
+    const isHighLcp = eager === true;
+    const isEager = isHighLcp || eager === "eager";
     const sourceAttribute = imageUrl ? `src="${escapeHtml(imageUrl)}"` : "";
-    const styleAttribute = `style="position:absolute;inset:0;opacity:0;transition:opacity .22s ease;"`;
-    const priority = eager ? 'loading="eager" fetchpriority="high"' : 'loading="lazy"';
+    const styleAttribute = (isEager && imageUrl)
+        ? `style="position:absolute;inset:0;opacity:1;z-index:2;"`
+        : `style="position:absolute;inset:0;opacity:0;transition:opacity .22s ease;"`;
+    const priority = isHighLcp
+        ? 'loading="eager" fetchpriority="high"'
+        : (isEager ? 'loading="eager"' : 'loading="lazy" fetchpriority="low"');
     const entityAttribute = `data-nuqtha-entity="${isBook ? "book" : "article"}"`;
     return `<img ${sourceAttribute} ${deferredAttributes} ${entityAttribute} alt="${escapeHtml(alt)}" class="${className}" width="${width}" height="${height}" ${priority} decoding="async" ${styleAttribute} data-nuqtha-cover="true">`;
 }
@@ -84,7 +132,7 @@ function hasBookCoverSource(book) {
     return Boolean(getArticleImageUrl(book, "") || getDeferredImageAttributes(book));
 }
 
-function safeCacheArticles(articles) {
+function safeCacheArticles(articles, meta = null) {
     if (!Array.isArray(articles) || articles.length === 0) return;
     try {
         const inlineLimit = 185 * 1024;
@@ -108,6 +156,7 @@ function safeCacheArticles(articles) {
             }
             if (thumbnailUrl && (!/^data:image\//i.test(thumbnailUrl) || thumbnailUrl.length <= itemLimit)) {
                 copy.thumbnailUrl = thumbnailUrl;
+                copy.thumbUrl = thumbnailUrl;
             }
             copy._hasAnyImageField = Boolean(imageUrl || a._hasAnyImageField);
             copy._hasDeferredImage = Boolean(strippedCover || (!keptImageUrl && a._hasDeferredImage));
@@ -118,7 +167,7 @@ function safeCacheArticles(articles) {
             if (Array.isArray(a._imageFallbacks) && a._imageFallbacks.length) copy._imageFallbacks = a._imageFallbacks;
             return copy;
         });
-        writeArticlesListCache(lightweight);
+        writeArticlesListCache(lightweight, meta);
     } catch (e) {
         try {
             if (typeof window.clearVolatileStorage === "function") {
@@ -267,7 +316,6 @@ function refreshAuthorsInBackground() {
         }
     }).catch(() => {});
 }
-refreshAuthorsInBackground();
 let currentCategory = "ALL";
 let searchContentPromise = null;
 let searchContentLoaded = false;
@@ -349,8 +397,8 @@ export function sanitizeMalayalamText(str) {
     return str;
 }
 
-const COLD_SKELETON_SAFETY_MS = 5000;
-const SKELETON_IMAGE_WAIT_MS = 1600;
+const COLD_SKELETON_SAFETY_MS = 2200;
+const SKELETON_IMAGE_WAIT_MS = 1000;
 const HOME_NAV_STATE_KEY = "nuqtha_home_nav_state_v1";
 let initialLoaded = false;
 try {
@@ -404,7 +452,7 @@ function waitForInitialHomeImages(maxWaitMs) {
     const container = document.getElementById("feed-container");
     if (!container) return Promise.resolve();
     scanImages(container);
-    return waitForContainerImages(container, maxWaitMs, 8);
+    return waitForContainerImages(container, maxWaitMs, 2);
 }
 
 function saveHomeNavState() {
@@ -480,7 +528,6 @@ function initApp() {
     }
 
     setupThemeToggle();
-    initHeaderAuthUI();
     setupCategoryNav();
     setupArticlesDropdown();
     setupBooksNavLink();
@@ -520,8 +567,11 @@ function initApp() {
             }
             waitForInitialHomeImages(SKELETON_IMAGE_WAIT_MS).finally(() => {
                 dismissInitialSkeleton(false);
+                scheduleDeferredBootModules();
             });
         });
+    } else {
+        scheduleDeferredBootModules();
     }
 }
 
@@ -1440,7 +1490,13 @@ export function initAppData() {
         const mergeRichBookRecord = (existingBook, incomingBook) => {
             if (!existingBook) return incomingBook;
             if (!incomingBook) return existingBook;
-            const incomingWins = scoreBookRecord(incomingBook) >= scoreBookRecord(existingBook);
+            const incomingScore = scoreBookRecord(incomingBook);
+            const existingScore = scoreBookRecord(existingBook);
+            const incomingUpdatedMs = parseTimestampMillis(incomingBook.updatedAt || incomingBook.publishedAt || incomingBook.createdAt);
+            const existingUpdatedMs = parseTimestampMillis(existingBook.updatedAt || existingBook.publishedAt || existingBook.createdAt);
+            const incomingWins = incomingScore !== existingScore
+                ? incomingScore > existingScore
+                : incomingUpdatedMs >= existingUpdatedMs;
             const primary = incomingWins ? incomingBook : existingBook;
             const secondary = incomingWins ? existingBook : incomingBook;
             const coverUrl = getArticleImageUrl(primary, "") || getArticleImageUrl(secondary, "");
@@ -1629,12 +1685,30 @@ export function initAppData() {
         const realToCache = allArticles.filter(item => !item._isFallback && !isExcludedPublicRecord(item));
         if (realToCache.length > 0) {
             hasPersistedRealCache = true;
-            safeCacheArticles(realToCache);
+            safeCacheArticles(realToCache, {
+                metaVersion: publicLists.metaVersion,
+                versionTs: publicLists.versionTs,
+                metaUpdatedAtMs: publicLists.metaUpdatedAtMs,
+                maxUpdatedAtMs: publicLists.maxUpdatedAtMs
+            });
         }
         renderFeed();
-        if (!siteAuthorsMap) {
-            refreshAuthorsInBackground();
+        if (Array.isArray(publicLists.edgeAuthors) && publicLists.edgeAuthors.length > 0) {
+            publicLists.edgeAuthors.forEach(authorDoc => {
+                if (!authorDoc || !authorDoc.name) return;
+                const key = cleanMalayalamText(authorDoc.name);
+                const slug = slugifyAuthor(authorDoc.slug || authorDoc.id || authorDoc.name);
+                const merged = {
+                    ...authorDoc,
+                    photoUrl: authorDoc.photoUrl || (siteAuthorsMap?.[slug]?.photoUrl || siteAuthorsMap?.[key]?.photoUrl || "")
+                };
+                if (!siteAuthorsMap) siteAuthorsMap = {};
+                if (slug) siteAuthorsMap[slug] = merged;
+                if (key) siteAuthorsMap[key] = merged;
+                if (authorDoc.id) siteAuthorsMap[authorDoc.id] = merged;
+            });
         }
+        setTimeout(() => refreshAuthorsInBackground(), 1800);
     })().catch(error => {
         console.error("[NUQTHA App] Could not load articles and books.", error);
         if (allArticles.length === 0) {
@@ -2238,6 +2312,19 @@ function renderHomeFeed(container) {
 
     // Track article identities so later sections do not repeat the featured content.
     let html = '';
+    const lcpTargetArticle = heroArticle && getArticleImageUrl(heroArticle, "")
+        ? heroArticle
+        : swipeArticles.find(a => Boolean(getHomeCardImageUrl(a, "") || getArticleImageUrl(a, ""))) || heroArticle;
+    if (lcpTargetArticle) {
+        const rawLcpUrl = getArticleImageUrl(lcpTargetArticle, "") || getHomeCardImageUrl(lcpTargetArticle, "");
+        if (rawLcpUrl) {
+            const versionedLcpUrl = appendImageVersionParam(
+                rawLcpUrl,
+                lcpTargetArticle.updatedAt || lcpTargetArticle.publishedAt || lcpTargetArticle.createdAt || ""
+            );
+            preloadLcpImage(versionedLcpUrl);
+        }
+    }
 
     // ═══════════════════════════════════════════════════════════
     // 1. TOP HORIZONTAL SCROLLING CAROUSEL (AS SEEN IN PICTURE)
@@ -2310,7 +2397,7 @@ function renderHomeFeed(container) {
         `;
         categorySections.push({
             category,
-            articles: (categoryGroups.get(category.slug) || []).sort(comparePriority)
+            articles: (categoryGroups.get(category.slug) || []).sort(comparePriority).slice(0, 12)
         });
     });
     container.innerHTML = html;
@@ -2717,7 +2804,7 @@ function buildCategoryFeaturedCard(art, theme = null) {
                 <div class="flex items-center justify-start pt-3 border-t border-[#ebdccb]/60 dark:border-white/10 gap-2 flex-wrap">
                     <div class="flex items-center gap-2.5">
                         <div class="w-7 h-7 sm:w-8 sm:h-8 rounded-full bg-[#ebdccb]/80 dark:bg-white/10 text-[#7a4124] dark:text-[#f8fafc] font-black text-xs flex items-center justify-center flex-shrink-0 overflow-hidden">
-                            ${authorPhoto ? `<img src="${authorPhoto}" alt="${authorName}" class="w-full h-full object-cover" loading="lazy" decoding="async">` : authorInitial}
+                            ${authorPhoto ? `<img src="${authorPhoto}" alt="${authorName}" width="32" height="32" class="w-full h-full object-cover" loading="lazy" decoding="async">` : authorInitial}
                         </div>
                         <div class="flex flex-col">
                             <span class="text-xs sm:text-sm font-bold text-[#1e1b18] dark:text-white font-['Anek_Malayalam']">
@@ -2785,7 +2872,7 @@ function buildFeaturedCard(art, eager = false) {
                 <div class="featured-bottom-row flex items-center justify-start pt-4 border-t border-[#ebdccb]/60 dark:border-white/10 gap-3">
                     <div class="flex items-center gap-2.5">
                         <div class="w-8 h-8 rounded-full bg-[#ebdccb]/80 dark:bg-white/10 text-[#7a4124] dark:text-[#f8fafc] font-black text-xs flex items-center justify-center overflow-hidden flex-shrink-0">
-                            ${authorPhoto ? `<img src="${authorPhoto}" alt="${authorName}" class="w-full h-full object-cover" loading="lazy" decoding="async">` : authorInitial}
+                            ${authorPhoto ? `<img src="${authorPhoto}" alt="${authorName}" width="32" height="32" class="w-full h-full object-cover" loading="lazy" decoding="async">` : authorInitial}
                         </div>
                         <div class="flex flex-col">
                             <span class="text-xs sm:text-sm font-bold text-[#1e1b18] dark:text-white font-['Anek_Malayalam']">
@@ -2835,7 +2922,7 @@ function buildCompactRecentCard(art, theme = null) {
 
                 <div class="flex items-center gap-1.5 text-[11px] sm:text-xs flex-wrap font-['Noto_Sans_Malayalam']">
                     <div class="w-5 h-5 rounded-full overflow-hidden bg-[#ebdccb]/80 dark:bg-white/10 flex items-center justify-center text-[9px] font-bold text-[#7a4124] dark:text-[#f8fafc] flex-shrink-0">
-                        ${authorPhoto ? `<img src="${authorPhoto}" alt="${authorName}" class="w-full h-full object-cover" loading="lazy" decoding="async">` : authorInitial}
+                        ${authorPhoto ? `<img src="${authorPhoto}" alt="${authorName}" width="20" height="20" class="w-full h-full object-cover" loading="lazy" decoding="async">` : authorInitial}
                     </div>
                     <span class="font-bold text-[#1e1b18] dark:text-white">${authorName}</span>
                     ${art.transcription ? `<span class="text-[#8c7a6b] dark:text-[#a0aec0]">(📝 ${art.transcription})</span>` : ''}
@@ -2864,7 +2951,10 @@ function buildBannerCarousel(articles) {
         const cleanExcerpt = stripMarkdown(rawExcerpt);
         const excerpt = cleanExcerpt.substring(0, 130) + (cleanExcerpt.length > 130 ? '…' : '');
         const authorName = art.author || "NUQTHA";
-        const slideCover = getArticleImageUrl(art, "/article-placeholder.svg");
+        const slideCover = appendImageVersionParam(
+            getArticleImageUrl(art, "/article-placeholder.svg"),
+            art.updatedAt || art.publishedAt || art.createdAt || ""
+        );
         const bgStyle = 'background-image: url("' + slideCover + '"), url("/article-placeholder.svg"); background-size: cover; background-position: center;';
 
         return '<div class="banner-slide' + activeClass + '" data-index="' + i + '" data-id="' + art.id + '">' +
@@ -2918,7 +3008,7 @@ function buildCarouselCard(art, index = 0) {
     const cleanTitle = stripMarkdown(art.title);
     const authorName = art.author || "NUQTHA";
 
-    const cardImg = buildCardImageMarkup(art, "carousel-card-img", cleanTitle, 400, 300, index < 4, "");
+    const cardImg = buildCardImageMarkup(art, "carousel-card-img", cleanTitle, 400, 225, index === 0 ? "eager" : false, "");
     const hasSlotSource = hasPendingOrImmediateCardImage(art);
     const imageSkeleton = '<div class="nuqtha-img-skeleton" data-nuqtha-image-skeleton aria-hidden="true"></div>';
     const imagePlaceholder = '<div class="carousel-card-img-placeholder nuqtha-img-placeholder-neutral hidden" data-nuqtha-image-placeholder hidden aria-hidden="true"><svg class="w-6 h-6 opacity-55" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.6" d="M19 20H5a2 2 0 01-2-2V6a2 2 0 012-2h10a2 2 0 012 2v1m2 13a2 2 0 01-2-2V7m2 13a2 2 0 002-2V9a2 2 0 00-2-2h-2m-4-3H9M7 16h6M7 8h6v4H7V8z"/></svg></div>';
@@ -3551,7 +3641,7 @@ function buildBookShowcaseSection(bookCovers, allArticles) {
         const isFree = !isPremium || price === 0;
 
         const hasCoverSource = hasBookCoverSource(book);
-        const bookCoverMarkup = buildCardImageMarkup(book, "premium-book-img", cleanTitle, 300, 400, idx < 4, "/cover-placeholder.svg");
+        const bookCoverMarkup = buildCardImageMarkup(book, "premium-book-img", cleanTitle, 300, 400, false, "/cover-placeholder.svg");
         const bookId = book.id || '';
         const bookHref = bookId ? getStoryUrl(book) : '#';
 
@@ -3659,7 +3749,7 @@ function renderBooksCategoryFeed(container) {
                 const price = !isNaN(rawPrice) && rawPrice > 0 ? rawPrice : (isPremium ? 49 : 0);
                 const isFree = !isPremium || price === 0;
                 const hasCoverSource = hasBookCoverSource(book);
-                const bookCoverMarkup = buildCardImageMarkup(book, "w-full h-full object-cover transition-transform duration-700 group-hover:scale-105", cleanTitle, 600, 800, index < 4, "/cover-placeholder.svg");
+                const bookCoverMarkup = buildCardImageMarkup(book, "w-full h-full object-cover transition-transform duration-700 group-hover:scale-105", cleanTitle, 600, 800, index === 0, "/cover-placeholder.svg");
                         const volumeText = String(book.volume || "");
                         const issueText = String(book.issue || "");
                         const volumeLabel = volumeText

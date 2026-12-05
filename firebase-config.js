@@ -21,7 +21,8 @@ import {
   where,
   limit,
   orderBy,
-  onSnapshot
+  onSnapshot,
+  increment
 } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore.js";
 import { getStorage, ref, uploadBytesResumable, getDownloadURL } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-storage.js";
 import { resolveFirebaseProjectId } from "./js/firebase-project.js";
@@ -329,5 +330,6 @@ export {
   where,
   limit,
   orderBy,
-  onSnapshot
+  onSnapshot,
+  increment
 };

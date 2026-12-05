@@ -132,9 +132,9 @@ assert.ok(appJs.includes("isBackForwardReturnNavigation") && appJs.includes("HOM
   "app.js must preserve & restore navigation state on Back navigation without smooth-scroll jump");
 
 const swJs = fs.readFileSync("public/sw.js", "utf8");
-assert.ok(swJs.includes("nuqtha-shell-v11"), "sw.js must keep expected cache name");
-assert.ok(swJs.includes("isExternalImage") && swJs.includes("quickNetwork"),
-  "sw.js must cache external images cache-first and avoid slow blocking on cached navigation shell");
+assert.ok(swJs.includes("nuqtha-shell-v12"), "sw.js must keep expected cache name");
+assert.ok(swJs.includes("isExternalImage") && swJs.includes("networkResponse"),
+  "sw.js must serve HTML/images network-first and fall back to cache when offline");
 console.log("  [OK] Pre-paint warm boot, cold-start skeleton hold, Back restore, and SW caching verified.");
 
 console.log("==================================================");

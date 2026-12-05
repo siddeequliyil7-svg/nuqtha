@@ -294,3 +294,62 @@ export function inspectDocumentMigrationNeeds(rawDoc = {}) {
         existingHttpsThumb
     };
 }
+
+export async function uploadInlineContentImagesToStorage({
+    content = "",
+    folderPrefix = "",
+    uploadFileFn,
+    timeoutMs = 22000
+} = {}) {
+    const sourceText = typeof content === "string" ? content : "";
+    if (!sourceText) {
+        return { content: sourceText, uploadedUrls: [], firstImageUrl: "" };
+    }
+    if (/\b(?:blob:|file:)/i.test(sourceText)) {
+        throw new Error("Temporary blob/local file image URLs in content cannot be saved. Re-upload the image.");
+    }
+    const inlinePattern = /(data:image\/(?:jpeg|jpg|png|webp|gif|avif);base64,[A-Za-z0-9+/=\s]+)/gi;
+    const matches = sourceText.match(inlinePattern);
+    if (!matches || matches.length === 0) {
+        return { content: sourceText, uploadedUrls: [], firstImageUrl: "" };
+    }
+    if (typeof uploadFileFn !== "function") {
+        throw new Error("uploadFileFn is required to upload inline article images.");
+    }
+    const prefix = String(folderPrefix || "").replace(/^\/+|\/+$/g, "");
+    if (!prefix) {
+        throw new Error("A valid Storage folder prefix is required for inline image uploads.");
+    }
+
+    const uploadOptions = {
+        maxBytes: 12 * 1024 * 1024,
+        timeoutMs,
+        cacheControl: STORAGE_CACHE_CONTROL,
+        allowedTypes: ["image/jpeg", "image/png", "image/webp", "image/gif", "image/avif"]
+    };
+
+    const uniqueDataUris = Array.from(new Set(matches));
+    const replacementMap = new Map();
+    const uploadedUrls = [];
+
+    for (let index = 0; index < uniqueDataUris.length; index += 1) {
+        const dataUri = uniqueDataUris[index];
+        const blob = dataUrlToBlob(dataUri);
+        const uploadUrl = await uploadFileFn(blob, `${prefix}/inline-${index + 1}`, {
+            ...uploadOptions,
+            contentType: blob.type || "image/jpeg"
+        });
+        if (!/^https?:\/\//i.test(String(uploadUrl || ""))) {
+            throw new Error("Firebase Storage did not return an HTTPS URL for inline content image.");
+        }
+        replacementMap.set(dataUri, uploadUrl);
+        uploadedUrls.push(uploadUrl);
+    }
+
+    const updatedContent = sourceText.replace(inlinePattern, matched => replacementMap.get(matched) || matched);
+    return {
+        content: updatedContent,
+        uploadedUrls,
+        firstImageUrl: uploadedUrls[0] || ""
+    };
+}

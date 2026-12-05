@@ -35,16 +35,18 @@ import {
     prepareFullAndThumbJpegBlobs,
     buildStorageImageFields,
     uploadCoverAndThumbToStorage,
+    uploadInlineContentImagesToStorage,
     inspectDocumentMigrationNeeds,
     isRemoteHttpsImageUrl,
     isInlineDataImageUrl
 } from "./js/admin-storage-images.js";
 import { FALLBACK_ARTICLES } from "./fallback-data.js";
-import { readArticlesListCache, writeArticlesListCache } from "./js/firestore-cache.js";
+import { invalidatePublicContentCaches, readArticlesListCache, writeArticlesListCache } from "./js/firestore-cache.js";
 
 const ADMIN_IMAGE_UPLOAD_TIMEOUT_MS = 22000;
 
 function purgePublicCaches() {
+    invalidatePublicContentCaches();
     try {
         const staticKeys = [
             "nuqtha_cached_articles_v16",
@@ -616,7 +618,7 @@ async function syncBookChapterReferences(book, chapterEntries) {
  * 4-Folder Tab Architecture, Special Playlist Series Curation & Firestore Realtime Sync
  * With Strict Data Validation & Schema Sanitization
  */
-import { db, firebaseConfig, collection, getDocs, getDoc, doc, serverTimestamp, query, orderBy, onSnapshot } from "./firebase-config.js";
+import { db, firebaseConfig, collection, getDocs, getDoc, setDoc as firestoreSetDoc, doc, serverTimestamp, increment, query, orderBy, onSnapshot } from "./firebase-config.js";
 import {
     validateAndSanitizeArticleForSave,
     normalizeArticleDoc,
@@ -805,6 +807,20 @@ function syncContentStatusFilters(selector, dataAttribute, activeStatus) {
 
 function invalidateAdminArticleCache() {
     purgePublicCaches();
+}
+
+async function bumpContentMetaVersion({ docId = "", action = "update" } = {}) {
+    try {
+        await firestoreSetDoc(doc(db, "settings", "meta"), {
+            articlesVersion: increment(1),
+            versionTs: Date.now(),
+            updatedAt: serverTimestamp(),
+            lastArticleId: String(docId || ""),
+            lastAction: String(action || "update")
+        }, { merge: true });
+    } catch (error) {
+        console.warn("[NUQTHA ADMIN] Could not bump settings/meta version counter:", error?.code || "", error?.message || error);
+    }
 }
 
 let isDashboardInitialized = false;
@@ -1516,6 +1532,66 @@ async function handleFormSubmit(event) {
         if (!resolvedBookSlug && rawBookName) {
             resolvedBookSlug = slugifyText(rawBookName);
         }
+        if (!String(rawTitle || "").trim() || String(rawTitle || "").trim().length < 2) {
+            throw new Error("ലേഖനത്തിന് സാധുവായ തലക്കെട്ട് (Title) നിർബന്ധമാണ് (കുറഞ്ഞത് 2 അക്ഷരങ്ങൾ).");
+        }
+        if (contentStatus !== "draft" && (!rawContent || String(rawContent).trim().length < 5)) {
+            throw new Error("ലേഖനത്തിന്റെ ഉള്ളടക്കം (Content) നിർബന്ധമാണ്.");
+        }
+
+        const targetArticleId = editingArticleId || doc(collection(db, "articles")).id;
+        const inlineUploadResult = await uploadInlineContentImagesToStorage({
+            content: rawContent,
+            folderPrefix: `articles/${targetArticleId}`,
+            uploadFileFn: uploadFile,
+            timeoutMs: ADMIN_IMAGE_UPLOAD_TIMEOUT_MS
+        });
+        const uploadedContent = inlineUploadResult.content;
+
+        const nextCoverInput = articleImageChanged
+            ? (selectedCoverFile || cleanSelectedArticleCover || "")
+            : (editingArticleId ? cleanExistingArticleCover : (selectedCoverFile || cleanSelectedArticleCover || ""));
+        const existingDistinctThumb = (cleanExistingArticleThumb && cleanExistingArticleThumb !== cleanExistingArticleCover)
+            ? cleanExistingArticleThumb
+            : "";
+        const nextThumbInput = articleThumbnailChanged
+            ? (selectedThumbFile || cleanSelectedArticleThumb || "")
+            : (editingArticleId
+                ? (articleImageChanged && !nextCoverInput ? existingDistinctThumb : cleanExistingArticleThumb)
+                : (selectedThumbFile || cleanSelectedArticleThumb || ""));
+        const inlineFallbackCover = (!articleImageChanged && !cleanExistingArticleCover && !nextThumbInput)
+            ? (inlineUploadResult.firstImageUrl || "")
+            : "";
+        const resolvedCoverInput = nextCoverInput || (articleThumbnailChanged && !articleImageChanged ? nextThumbInput : "") || inlineFallbackCover;
+        const resolvedThumbInput = nextThumbInput || resolvedCoverInput;
+
+        const needsCoverUpload = Boolean(
+            (resolvedCoverInput instanceof Blob || isInlineDataImageUrl(resolvedCoverInput)) &&
+            (articleImageChanged || articleThumbnailChanged || !editingArticleId)
+        );
+        const needsThumbUpload = Boolean(
+            (resolvedThumbInput instanceof Blob || isInlineDataImageUrl(resolvedThumbInput)) &&
+            (articleThumbnailChanged || articleImageChanged || !editingArticleId)
+        );
+
+        let imageFields = {};
+        if (needsCoverUpload || needsThumbUpload) {
+            const { fullUrl, thumbUrl } = await uploadCoverAndThumbToStorage({
+                folderPrefix: `articles/${targetArticleId}`,
+                coverSource: resolvedCoverInput,
+                thumbSource: resolvedThumbInput,
+                existingFullUrl: articleImageChanged ? "" : cleanExistingArticleCover,
+                existingThumbUrl: articleThumbnailChanged
+                    ? ""
+                    : (articleImageChanged && !nextCoverInput ? existingDistinctThumb : cleanExistingArticleThumb),
+                uploadFileFn: uploadFile,
+                timeoutMs: ADMIN_IMAGE_UPLOAD_TIMEOUT_MS
+            });
+            imageFields = buildStorageImageFields(fullUrl, thumbUrl);
+        } else {
+            imageFields = buildPreservedOrStorageImageFields(resolvedCoverInput, resolvedThumbInput);
+        }
+
         // STRICT SCHEMA VALIDATION & SANITIZATION
         const sanitized = validateAndSanitizeArticleForSave({
             title: rawTitle,
@@ -1525,11 +1601,12 @@ async function handleFormSubmit(event) {
             author: rawAuthor,
             authorId,
             transcription: rawTranscription,
-            imageUrl: effectiveCover,
-            thumbnailUrl: effectiveThumb,
-            ogImage: effectiveOgImage,
+            imageUrl: imageFields.imageUrl || effectiveCover,
+            thumbUrl: imageFields.thumbUrl || imageFields.thumbnailUrl || effectiveThumb,
+            thumbnailUrl: imageFields.thumbnailUrl || effectiveThumb,
+            ogImage: imageFields.ogImage || effectiveOgImage,
             excerpt: rawExcerpt,
-            content: rawContent,
+            content: uploadedContent,
             titleColor: rawTitleColor,
             contentColor: rawContentColor,
             fontSize: rawFontSize,
@@ -1544,42 +1621,6 @@ async function handleFormSubmit(event) {
             status: contentStatus,
             date: new Date().toLocaleDateString("en-GB")
         }, { imageWillBeUploaded: articleImageChanged || !editingArticleId });
-
-        const targetArticleId = editingArticleId || doc(collection(db, "articles")).id;
-        const nextCoverInput = articleImageChanged
-            ? (selectedCoverFile || cleanSelectedArticleCover || "")
-            : (editingArticleId ? cleanExistingArticleCover : (selectedCoverFile || cleanSelectedArticleCover || ""));
-        const existingDistinctThumb = (cleanExistingArticleThumb && cleanExistingArticleThumb !== cleanExistingArticleCover)
-            ? cleanExistingArticleThumb
-            : "";
-        const nextThumbInput = articleThumbnailChanged
-            ? (selectedThumbFile || cleanSelectedArticleThumb || "")
-            : (editingArticleId
-                ? (articleImageChanged && !nextCoverInput ? existingDistinctThumb : cleanExistingArticleThumb)
-                : (selectedThumbFile || cleanSelectedArticleThumb || ""));
-
-        const needsCoverUpload = Boolean(selectedCoverFile || isInlineDataImageUrl(nextCoverInput)) &&
-            (articleImageChanged || !editingArticleId);
-        const needsThumbUpload = Boolean(selectedThumbFile || isInlineDataImageUrl(nextThumbInput)) &&
-            (articleThumbnailChanged || !editingArticleId);
-
-        let imageFields = {};
-        if (needsCoverUpload || needsThumbUpload) {
-            const { fullUrl, thumbUrl } = await uploadCoverAndThumbToStorage({
-                folderPrefix: `articles/${targetArticleId}`,
-                coverSource: nextCoverInput,
-                thumbSource: nextThumbInput,
-                existingFullUrl: articleImageChanged ? "" : cleanExistingArticleCover,
-                existingThumbUrl: articleThumbnailChanged
-                    ? ""
-                    : (articleImageChanged && !nextCoverInput ? existingDistinctThumb : cleanExistingArticleThumb),
-                uploadFileFn: uploadFile,
-                timeoutMs: ADMIN_IMAGE_UPLOAD_TIMEOUT_MS
-            });
-            imageFields = buildStorageImageFields(fullUrl, thumbUrl);
-        } else {
-            imageFields = buildPreservedOrStorageImageFields(nextCoverInput, nextThumbInput);
-        }
         Object.assign(sanitized, imageFields);
 
         if (editingArticleId) {
@@ -1644,6 +1685,10 @@ async function handleFormSubmit(event) {
             articleStatusFilter = contentStatus;
             syncContentStatusFilters("[data-article-status-filter]", "articleStatusFilter", articleStatusFilter);
             invalidateAdminArticleCache();
+            await bumpContentMetaVersion({
+                docId: editingArticleId,
+                action: contentStatus === "draft" ? "draft" : "update"
+            });
             showGlobalStatus(contentStatus === "draft"
                 ? "ലേഖനത്തിലെ മാറ്റങ്ങൾ ഡ്രാഫ്റ്റായി സേവ് ചെയ്തു."
                 : "ലേഖനം വിജയകരമായി പ്രസിദ്ധീകരിച്ചു! ✨", "success");
@@ -1675,6 +1720,10 @@ async function handleFormSubmit(event) {
             if (localIndex === -1) currentArticlesList.unshift(createdRecord);
             else currentArticlesList[localIndex] = createdRecord;
             invalidateAdminArticleCache();
+            await bumpContentMetaVersion({
+                docId: targetArticleId,
+                action: contentStatus === "draft" ? "draft" : "create"
+            });
 
             showGlobalStatus(contentStatus === "draft"
                 ? "ലേഖനം ഡ്രാഫ്റ്റായി സേവ് ചെയ്തു."
@@ -2022,6 +2071,7 @@ window.deleteArticle = async function (id) {
         activeBookChapters = (activeBookChapters || []).filter(ch => extractChapterRefId(ch?.id) !== cleanDeletedId);
         safeArticles = currentArticlesList.filter(isPublishedArticle);
         invalidateAdminArticleCache();
+        await bumpContentMetaVersion({ docId: id, action: "delete" });
         updateArticleCounters(safeArticles.length);
         updateBooksCounter(dedupeAdminRecords(currentArticlesList.filter(isBookCatalogRecord)).length);
         renderAdminPublishedList(safeArticles);
@@ -2442,6 +2492,9 @@ function initImageUpload() {
 
     if (!fileInput) return;
 
+    let coverCompressionToken = 0;
+    let thumbCompressionToken = 0;
+
     fileInput.addEventListener("change", (e) => {
         const file = e.target.files[0];
         if (!file) return;
@@ -2458,6 +2511,7 @@ function initImageUpload() {
             return;
         }
 
+        const token = ++coverCompressionToken;
         selectedCoverFile = file;
         articleImageChanged = true;
         try {
@@ -2468,6 +2522,7 @@ function initImageUpload() {
         } catch (_) {}
 
         compressAdminImage(file).then(compressed => {
+            if (token !== coverCompressionToken) return;
             selectedBase64Image = compressed;
             if (imagePreview && !imagePreview.src.startsWith("blob:")) imagePreview.src = selectedBase64Image;
         }).catch(error => {
@@ -2478,6 +2533,7 @@ function initImageUpload() {
     if (removeImgBtn) {
         removeImgBtn.addEventListener("click", (e) => {
             e.stopPropagation();
+            coverCompressionToken += 1;
             selectedCoverFile = null;
             selectedBase64Image = "";
             articleImageChanged = true;
@@ -2511,6 +2567,7 @@ function initImageUpload() {
                 return;
             }
 
+            const token = ++thumbCompressionToken;
             selectedThumbFile = file;
             articleThumbnailChanged = true;
             try {
@@ -2521,6 +2578,7 @@ function initImageUpload() {
             } catch (_) {}
 
             compressAdminImage(file, 800).then(compressed => {
+                if (token !== thumbCompressionToken) return;
                 selectedBase64Thumbnail = compressed;
                 if (thumbPreview && !thumbPreview.src.startsWith("blob:")) thumbPreview.src = selectedBase64Thumbnail;
             }).catch(error => {
@@ -2532,6 +2590,7 @@ function initImageUpload() {
     if (removeThumbBtn) {
         removeThumbBtn.addEventListener("click", (e) => {
             e.stopPropagation();
+            thumbCompressionToken += 1;
             selectedThumbFile = null;
             selectedBase64Thumbnail = "";
             articleThumbnailChanged = true;
@@ -2972,6 +3031,7 @@ async function handleSaveBookStep1(e) {
         const bookCoverInput = document.getElementById("book-cover-input");
         if (bookCoverInput) bookCoverInput.value = "";
         invalidateAdminArticleCache();
+        await bumpContentMetaVersion({ docId: savedDocId, action: existing ? "update-book" : "create-book" });
 
         if (existing) {
             Object.assign(existing, payload, { updatedAt: new Date() });
@@ -3736,6 +3796,13 @@ function initChapterWriter() {
 
         try {
             const chapterId = editingChapterId || doc(collection(db, "articles")).id;
+            const chapterInlineUpload = await uploadInlineContentImagesToStorage({
+                content,
+                folderPrefix: `articles/${chapterId}`,
+                uploadFileFn: uploadFile,
+                timeoutMs: ADMIN_IMAGE_UPLOAD_TIMEOUT_MS
+            });
+            const uploadedChapterContent = chapterInlineUpload.content;
             const chapter = editingChapterId
                 ? (currentArticlesList.find(article => article.id === editingChapterId) || {})
                 : {};
@@ -3809,7 +3876,7 @@ function initChapterWriter() {
                     fontSize,
                     order: chapterOrder,
                     priority: chapterOrder,
-                    content,
+                    content: uploadedChapterContent,
                     ...chapterImageFields,
                     bookId: activeBookId,
                     parentBookId: activeBookId,
@@ -3833,6 +3900,7 @@ function initChapterWriter() {
                 bmSelectedChapterFile = null;
                 invalidateAdminArticleCache();
                 purgePublicCaches();
+                await bumpContentMetaVersion({ docId: editingChapterId, action: "update-chapter" });
 
                 const updatedArt = {
                     ...(currentArticlesList.find(article => article.id === editingChapterId) || {}),
@@ -3872,7 +3940,7 @@ function initChapterWriter() {
                     fontSize,
                     order: nextOrder,
                     priority: nextOrder,
-                    content,
+                    content: uploadedChapterContent,
                     ...chapterImageFields,
                     bookId: activeBookId,
                     parentBookId: activeBookId,
@@ -3899,6 +3967,7 @@ function initChapterWriter() {
                 bmSelectedChapterFile = null;
                 invalidateAdminArticleCache();
                 purgePublicCaches();
+                await bumpContentMetaVersion({ docId: docRef.id, action: "create-chapter" });
 
                 console.log("[ChapterWriter] Chapter saved to Firestore with ID:", docRef.id);
 
@@ -5067,6 +5136,7 @@ window.deleteBookById = async function(bookId, bookTitle) {
 
         currentArticlesList = currentArticlesList.filter(a => a.id !== bookId);
         purgePublicCaches();
+        await bumpContentMetaVersion({ docId: bookId, action: "delete-book" });
 
         if (activeBookCoverDoc?.id === bookId || activeBookName === cleanTitle) {
             resetBookManagerForm();
@@ -5761,6 +5831,8 @@ window.saveArticleLayoutQuick = async function(articleId) {
             priority: newPriority,
             updatedAt: serverTimestamp()
         });
+        invalidateAdminArticleCache();
+        await bumpContentMetaVersion({ docId: articleId, action: "layout-update" });
         showGlobalStatus(`ലേഔട്ട് വിജയകരമായി മാറ്റി! (${newPlacement}, Priority: ${newPriority})`, "success");
     }, {
         loadingText: "Saving...",

@@ -42,6 +42,7 @@ const stubCdn = `data:text/javascript;charset=utf-8,${encodeURIComponent(`
   export const limit = () => ({});
   export const orderBy = () => ({});
   export const onSnapshot = () => () => {};
+  export const increment = (n) => ({ __increment: n });
   export const getStorage = () => ({});
   export const ref = () => ({});
   export const uploadBytesResumable = () => ({});

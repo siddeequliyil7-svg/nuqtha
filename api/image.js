@@ -66,7 +66,7 @@ function slugifyText(str = "") {
         .replace(/^-+|-+$/g, "");
 }
 
-async function fetchArticleDoc(identifier) {
+async function fetchArticleDoc(identifier, preferredCollection = "") {
     if (!identifier) return null;
     const cleanId = decodeURIComponent(identifier).trim();
     const cleanNoPrefix = cleanId.replace(/^(?:story|book|article)[\/\\]+/gi, "").replace(/^\/+|\/+$/g, "");
@@ -80,7 +80,10 @@ async function fetchArticleDoc(identifier) {
         slugifyText(cleanId)
     ])).filter(Boolean);
 
-    const collections = ["articles", "books"];
+    const normalizedPref = preferredCollection === "articles" || preferredCollection === "books" ? preferredCollection : "";
+    const collections = normalizedPref
+        ? [normalizedPref, normalizedPref === "articles" ? "books" : "articles"]
+        : ["articles", "books"];
 
     // 1. Direct fetch by ID across articles and books
     for (const col of collections) {
@@ -198,12 +201,18 @@ async function fetchArticleDoc(identifier) {
 
 export default async function handler(req, res) {
     let rawId = (req.query?.id || req.query?.slug || req.query?.articleId || "").trim();
+    let preferredCol = (req.query?.col || "").trim();
 
     // Fallback URL query parsing if req.query is incomplete
-    if (!rawId && req.url) {
+    if ((!rawId || !preferredCol) && req.url) {
         try {
             const u = new URL(req.url, DOMAIN);
-            rawId = (u.searchParams.get("id") || u.searchParams.get("slug") || u.searchParams.get("articleId") || "").trim();
+            if (!rawId) {
+                rawId = (u.searchParams.get("id") || u.searchParams.get("slug") || u.searchParams.get("articleId") || "").trim();
+            }
+            if (!preferredCol) {
+                preferredCol = (u.searchParams.get("col") || "").trim();
+            }
         } catch (_) {}
     }
 
@@ -212,7 +221,7 @@ export default async function handler(req, res) {
     }
 
     try {
-        const fields = await fetchArticleDoc(rawId);
+        const fields = await fetchArticleDoc(rawId, preferredCol);
         if (!fields) {
             return res.redirect(302, DEFAULT_BANNER);
         }

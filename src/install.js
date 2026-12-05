@@ -296,12 +296,20 @@ export function initInstall() {
 
   try {
     if (!isStandalone() && !isWebView() && !sessionStorage.getItem(TOAST_SESSION_KEY)) {
-      toastTimer = setTimeout(() => {
-        toastTimer = null;
-        if (!eligible() || card) return;
-        try { sessionStorage.setItem(TOAST_SESSION_KEY, "1"); } catch {}
-        show({ ios: isIOS(), toast: true });
-      }, 5000);
+      const scheduleToast = () => {
+        if (toastTimer || !eligible() || card) return;
+        toastTimer = setTimeout(() => {
+          toastTimer = null;
+          if (!eligible() || card) return;
+          try { sessionStorage.setItem(TOAST_SESSION_KEY, "1"); } catch {}
+          show({ ios: isIOS(), toast: true });
+        }, 5000);
+      };
+      if (typeof document !== "undefined" && document.readyState === "complete") {
+        scheduleToast();
+      } else {
+        window.addEventListener("load", scheduleToast, { once: true });
+      }
     }
   } catch {}
 
