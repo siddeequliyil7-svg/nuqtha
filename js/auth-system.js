@@ -6,7 +6,11 @@
 
 import { app, db, doc, getDoc, setDoc, serverTimestamp, onSnapshot, uploadImageDataUrl } from "../firebase-config.js";
 import { checkIsRateLimited } from "./firestore-cache.js";
-import { syncUserProfileToFirestore } from "./analytics-tracker.js";
+import {
+    clearRecordedLoginSessionMarkers,
+    recordUserLoginSession,
+    syncUserProfileToFirestore
+} from "./analytics-tracker.js";
 
 // Cache for loaded Firebase Auth SDK module
 let authModulePromise = null;
@@ -589,7 +593,9 @@ export function ensureAuthInitialized() {
                 }
 
                 ensureRealtimeSessionWatcher(firebaseUser.uid);
-                try { syncUserProfileToFirestore(profile); } catch (_) {}
+                try {
+                    recordUserLoginSession(profile, { existingProfile: firestoreProfile }).catch(() => {});
+                } catch (_) {}
             } else {
                 stopSessionWatch();
                 safeSaveAuthUser(null);
@@ -651,6 +657,7 @@ export async function signInWithGoogle() {
     rotateSessionToken();
     safeSaveAuthUser(profile);
     await claimActiveDeviceSession(profile, { rotate: false });
+    recordUserLoginSession(profile).catch(() => {});
     ensureRealtimeSessionWatcher(profile.uid);
     return profile;
 }
@@ -665,6 +672,7 @@ export async function signInWithEmailPassword(email, password) {
     rotateSessionToken();
     safeSaveAuthUser(profile);
     await claimActiveDeviceSession(profile, { rotate: false });
+    recordUserLoginSession(profile).catch(() => {});
     ensureRealtimeSessionWatcher(profile.uid);
     return profile;
 }
@@ -687,6 +695,7 @@ export async function registerWithEmailPassword(email, password, displayName) {
     rotateSessionToken();
     safeSaveAuthUser(profile);
     await claimActiveDeviceSession(profile, { rotate: false });
+    recordUserLoginSession(profile).catch(() => {});
     ensureRealtimeSessionWatcher(profile.uid);
     return profile;
 }
@@ -744,6 +753,7 @@ export async function verifyPhoneOtp(otpCode) {
     rotateSessionToken();
     safeSaveAuthUser(profile);
     await claimActiveDeviceSession(profile, { rotate: false });
+    recordUserLoginSession(profile).catch(() => {});
     ensureRealtimeSessionWatcher(profile.uid);
     cleanupRecaptcha();
     return profile;
@@ -755,6 +765,7 @@ export async function verifyPhoneOtp(otpCode) {
 export async function signOutUser() {
     stopSessionWatch();
     clearLocalSessionToken();
+    clearRecordedLoginSessionMarkers();
     try {
         const { auth, signOut } = await loadFirebaseAuth();
         await signOut(auth);

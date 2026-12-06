@@ -665,7 +665,7 @@
         import { categoryUrl, categoryTag } from "/js/category-link.js";
         import { getArticleCategoryId, getCachedCategoryName, getCategories } from "/js/category-store.js";
         import { filterPublicCollections, isExcludedPublicRecord, isPubliclyPublished } from "/js/public-status.js";
-        import { trackReadingActivity } from "/js/analytics-tracker.js";
+        import { trackReadingActivity, trackContentView } from "/js/analytics-tracker.js";
         import { fetchContentMetaVersion, fetchPublicCollections, getDeferredImageAttributes, installLazyFirestoreImages, scanImages, waitForContainerImages } from "/js/public-image-loader.js";
         import { isBookPurchased, isUserUnlockedForBook, isUserAdmin, isAppInstalledConfirmed, showPaywallModal, getDevicePlatform } from "/js/paywall-service.js";
         import { isPremiumBook } from "/js/book-notice.js";
@@ -3252,11 +3252,6 @@
             // Render chapters with lock state
             renderPaginatedChapters(attachedArticles, { isLocked, book });
 
-            // 3-Stage Reading Activity Tracker for Book
-            try {
-                trackReadingActivity(book);
-            } catch (_) {}
-
             if (accessCheck) {
                 accessCheck.then(unlocked => {
                     if (unlocked && container.isConnected) {
@@ -4068,8 +4063,27 @@
                 })
                 .join('');
 
-            // 3-Stage Reading Activity Tracker (Instant View, 5s Engaged, 80% Full Read)
+            // 3-Stage Reading Activity Tracker (Instant View, 5s Engaged, 80% Full Read) + Server-Side View Counter
             if (hasUsableBody(article) && !checkIsRateLimited({ scope: "background" })) {
+                const activeParentBook = parentBook || resolvedParentBook || null;
+                const isChapterView = Boolean(
+                    activeParentBook ||
+                    isChapter(article) ||
+                    article.bookId ||
+                    article.parentBookId ||
+                    article.bookSlug
+                );
+                const resolvedViewBookId = isChapterView
+                    ? String(activeParentBook?.id || article.bookId || article.parentBookId || "").trim()
+                    : "";
+                try {
+                    trackContentView({
+                        itemType: isChapterView ? "chapter" : "article",
+                        itemId: article.id,
+                        bookId: resolvedViewBookId,
+                        article
+                    }).catch(() => {});
+                } catch (_) {}
                 try {
                     trackReadingActivity(article);
                 } catch (err) {

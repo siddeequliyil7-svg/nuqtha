@@ -1,22 +1,79 @@
 /**
  * NUQTHA User Tracking & Advanced Reading Analytics Module
- * Tracks Google Users, Guest Visitors, and 3-Stage Reading Engagements:
- *   1. Page View (Instant)
- *   2. Engaged Read (5+ Seconds)
- *   3. Full Read (80%+ Scroll Depth)
+ * - Tracks per-session reader logins in `users/{uid}` (strictly excluding approved admins).
+ * - Dispatches non-blocking server-side view counts via POST /api/track-view.
+ * - Maintains 3-stage reading engagements in `reading_history` (excluding admins).
  */
 
-import { db, doc, collection, addDoc, updateDoc, setDoc, serverTimestamp } from "../firebase-config.js";
-import { getCachedAuthUser, initAuthStateListener } from "./auth-system.js";
+import { db, doc, collection, addDoc, getDoc, updateDoc, setDoc, serverTimestamp, increment } from "../firebase-config.js";
+import {
+    APPROVED_ADMIN_EMAILS,
+    checkIsAdminUser,
+    getCachedAuthUser,
+    initAuthStateListener,
+    loadFirebaseAuth
+} from "./auth-system.js";
 import { checkIsRateLimited } from "./firestore-cache.js";
+import {
+    getCoarseDeviceLabel,
+    normalizeLoginProvider,
+    isAdminAnalyticsExcluded as isAdminAnalyticsExcludedCore
+} from "./analytics-core.js";
+
+export { getCoarseDeviceLabel, normalizeLoginProvider };
 
 const GUEST_STORAGE_KEY = "nuqtha_guest_id";
+const ANON_DEVICE_STORAGE_KEY = "nuqtha_anon_device_id";
+const LOGIN_SESSION_PREFIX = "nuqtha_login_session_recorded_";
+
+const inFlightLoginRecords = new Map();
+const recentViewDispatchTimestamps = new Map();
 
 function isPermissionError(err) {
     if (!err) return false;
     const code = String(err.code || "").toLowerCase();
     const msg = String(err.message || "").toLowerCase();
     return code.includes("permission-denied") || msg.includes("permission") || msg.includes("insufficient");
+}
+
+/**
+ * Checks whether the given user profile is an approved admin.
+ * Admin activity must NEVER be recorded in users analytics or view stats.
+ */
+export function isAdminAnalyticsExcluded(user) {
+    if (!user) return false;
+    if (checkIsAdminUser(user)) return true;
+    return isAdminAnalyticsExcludedCore(user, APPROVED_ADMIN_EMAILS);
+}
+
+function readLoginSessionMarker(uid) {
+    try {
+        return typeof sessionStorage !== "undefined" && sessionStorage.getItem(`${LOGIN_SESSION_PREFIX}${uid}`) === "1";
+    } catch (_) {
+        return false;
+    }
+}
+
+function writeLoginSessionMarker(uid, active) {
+    try {
+        if (typeof sessionStorage === "undefined") return;
+        if (active) sessionStorage.setItem(`${LOGIN_SESSION_PREFIX}${uid}`, "1");
+        else sessionStorage.removeItem(`${LOGIN_SESSION_PREFIX}${uid}`);
+    } catch (_) {}
+}
+
+export function clearRecordedLoginSessionMarkers() {
+    try {
+        if (typeof sessionStorage === "undefined") return;
+        const toRemove = [];
+        for (let i = 0; i < sessionStorage.length; i++) {
+            const key = sessionStorage.key(i);
+            if (key && key.startsWith(LOGIN_SESSION_PREFIX)) {
+                toRemove.push(key);
+            }
+        }
+        toRemove.forEach((k) => sessionStorage.removeItem(k));
+    } catch (_) {}
 }
 
 /**
@@ -37,22 +94,159 @@ export function getOrCreateGuestId() {
 }
 
 /**
+ * Persistent random anonymous deviceId for view deduplication (zero PII, no IP).
+ */
+export function getOrCreateAnonymousDeviceId() {
+    try {
+        let deviceId = localStorage.getItem(ANON_DEVICE_STORAGE_KEY);
+        if (!deviceId || !/^[a-zA-Z0-9_-]{6,120}$/.test(deviceId)) {
+            const randomPart = typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+                ? crypto.randomUUID().replace(/-/g, "")
+                : (Math.random().toString(36).slice(2, 12) + Date.now().toString(36));
+            deviceId = `dev_${randomPart}`;
+            localStorage.setItem(ANON_DEVICE_STORAGE_KEY, deviceId);
+        }
+        return deviceId;
+    } catch (_) {
+        return "dev_" + Math.random().toString(36).slice(2, 12);
+    }
+}
+
+/**
+ * Records a user login once per session in `users/{uid}`:
+ * - Skips approved admins completely.
+ * - Sets `createdAt` and `loginCount: 1` on first login; increments `loginCount` on returning sessions.
+ */
+export async function recordUserLoginSession(user, options = {}) {
+    if (!user || !user.uid) return null;
+    if (isAdminAnalyticsExcluded(user)) {
+        return { skipped: true, reason: "admin_excluded" };
+    }
+
+    const uid = String(user.uid).trim();
+    if (!uid) return null;
+
+    if (!options.force && readLoginSessionMarker(uid)) {
+        return { skipped: true, reason: "already_recorded_this_session" };
+    }
+
+    if (inFlightLoginRecords.has(uid)) {
+        return inFlightLoginRecords.get(uid);
+    }
+
+    writeLoginSessionMarker(uid, true);
+
+    const task = (async () => {
+        try {
+            const userRef = doc(db, "users", uid);
+            let existingDoc = options.existingProfile || null;
+            if (!existingDoc) {
+                try {
+                    const snap = await getDoc(userRef);
+                    existingDoc = snap && snap.exists() ? snap.data() : null;
+                } catch (_) {
+                    existingDoc = null;
+                }
+            }
+
+            const providerId = String(user.providerId || existingDoc?.providerId || "google.com");
+            const provider = normalizeLoginProvider(providerId);
+            const displayName = String(
+                user.displayName || user.name || existingDoc?.displayName || existingDoc?.name || "Google User"
+            ).trim().slice(0, 150);
+            const email = String(user.email || existingDoc?.email || "").trim().slice(0, 200);
+            const rawPhoto = typeof user.photoURL === "string"
+                ? user.photoURL
+                : (typeof user.avatar === "string" ? user.avatar : "");
+            const lastDevice = getCoarseDeviceLabel();
+
+            if (!existingDoc) {
+                const createPayload = {
+                    uid,
+                    displayName,
+                    email,
+                    provider,
+                    providerId,
+                    role: "reader",
+                    createdAt: serverTimestamp(),
+                    lastLoginAt: serverTimestamp(),
+                    lastLogin: serverTimestamp(),
+                    lastActive: serverTimestamp(),
+                    loginCount: 1,
+                    lastDevice
+                };
+                if (rawPhoto && rawPhoto.length <= 200000) {
+                    createPayload.photoURL = rawPhoto;
+                }
+                if (typeof user.bio === "string") {
+                    createPayload.bio = user.bio;
+                }
+                await setDoc(userRef, createPayload, { merge: true });
+                return { recorded: true, isNewUser: true, uid };
+            }
+
+            const updatePayload = {
+                uid,
+                displayName,
+                email,
+                provider,
+                providerId,
+                lastLoginAt: serverTimestamp(),
+                lastLogin: serverTimestamp(),
+                lastActive: serverTimestamp(),
+                loginCount: increment(1),
+                lastDevice
+            };
+            if (rawPhoto && rawPhoto.length <= 200000) {
+                updatePayload.photoURL = rawPhoto;
+            }
+            if (typeof user.bio === "string") {
+                updatePayload.bio = user.bio;
+            }
+            if (!existingDoc.createdAt) {
+                updatePayload.createdAt = serverTimestamp();
+            }
+            if (!existingDoc.role) {
+                updatePayload.role = "reader";
+            }
+
+            await updateDoc(userRef, updatePayload);
+            return { recorded: true, isNewUser: false, uid };
+        } catch (err) {
+            writeLoginSessionMarker(uid, false);
+            if (!isPermissionError(err)) {
+                console.warn("[Analytics] Failed to record user login session:", err);
+            }
+            return null;
+        } finally {
+            inFlightLoginRecords.delete(uid);
+        }
+    })();
+
+    inFlightLoginRecords.set(uid, task);
+    return task;
+}
+
+/**
  * Syncs authenticated user profile to `users` collection in Firestore:
  * { uid, displayName, email, photoURL, bio, lastLogin: serverTimestamp() }
  */
 export async function syncUserProfileToFirestore(user) {
     if (!user || !user.uid) return null;
+    if (isAdminAnalyticsExcluded(user)) return null;
     if (!user._forceSync && checkIsRateLimited({ scope: "background" })) {
         return null;
     }
     try {
         const userRef = doc(db, "users", user.uid);
+        const providerId = String(user.providerId || "google.com");
         const userPayload = {
             uid: user.uid,
             displayName: user.displayName || user.name || "Google User",
             email: user.email || "",
             phoneNumber: user.phoneNumber || "",
-            providerId: user.providerId || "google.com",
+            provider: normalizeLoginProvider(providerId),
+            providerId,
             lastLogin: serverTimestamp(),
             lastActive: serverTimestamp()
         };
@@ -86,6 +280,89 @@ export async function syncUserProfileToFirestore(user) {
     }
 }
 
+/**
+ * Dispatches a non-blocking server-side view count to POST /api/track-view.
+ * Only called on article/unlocked-chapter render (never on Home feed or book chapter-list overview).
+ */
+export async function trackContentView({ itemType = "article", itemId = "", bookId = "", article = null } = {}) {
+    const cleanType = String(itemType || "").trim().toLowerCase();
+    const cleanId = String(itemId || article?.id || "").trim();
+    const cleanBookId = String(bookId || "").trim();
+    if (!cleanId || (cleanType !== "article" && cleanType !== "chapter")) {
+        return { counted: false, reason: "invalid_item" };
+    }
+
+    const cachedUser = getCachedAuthUser() || (typeof window !== "undefined" ? window.currentUser : null);
+    if (isAdminAnalyticsExcluded(cachedUser)) {
+        return { counted: false, reason: "admin_excluded" };
+    }
+
+    const dispatchKey = `${cleanType}:${cleanId}`;
+    const nowMs = Date.now();
+    const lastDispatchedAt = recentViewDispatchTimestamps.get(dispatchKey) || 0;
+    if (nowMs - lastDispatchedAt < 5000) {
+        return { counted: false, reason: "debounced_window" };
+    }
+    recentViewDispatchTimestamps.set(dispatchKey, nowMs);
+
+    try {
+        let idToken = "";
+        try {
+            const authMod = await Promise.race([
+                loadFirebaseAuth(),
+                new Promise((resolve) => setTimeout(() => resolve(null), 1500))
+            ]);
+            const fbUser = authMod?.auth?.currentUser || null;
+            if (fbUser) {
+                if (isAdminAnalyticsExcluded({
+                    email: fbUser.email || "",
+                    phoneNumber: fbUser.phoneNumber || "",
+                    uid: fbUser.uid
+                })) {
+                    return { counted: false, reason: "admin_excluded" };
+                }
+                idToken = await fbUser.getIdToken().catch(() => "");
+            }
+        } catch (_) {
+            idToken = "";
+        }
+
+        const deviceId = getOrCreateAnonymousDeviceId();
+        const payload = {
+            itemType: cleanType,
+            itemId: cleanId,
+            bookId: cleanBookId,
+            deviceId
+        };
+        if (idToken) {
+            payload.idToken = idToken;
+        }
+
+        const bodyJson = JSON.stringify(payload);
+        if (typeof fetch === "function") {
+            const res = await fetch("/api/track-view", {
+                method: "POST",
+                keepalive: true,
+                headers: {
+                    "Content-Type": "application/json",
+                    ...(idToken ? { Authorization: `Bearer ${idToken}` } : {})
+                },
+                body: bodyJson
+            });
+            return await res.json().catch(() => ({ counted: res.ok }));
+        }
+
+        if (typeof navigator !== "undefined" && typeof navigator.sendBeacon === "function") {
+            const blob = new Blob([bodyJson], { type: "application/json" });
+            navigator.sendBeacon("/api/track-view", blob);
+            return { counted: true, via: "beacon" };
+        }
+        return { counted: false, reason: "no_transport" };
+    } catch (_) {
+        return { counted: false, reason: "network_error" };
+    }
+}
+
 // Active session tracking state in current window
 let currentSession = {
     historyDocId: null,
@@ -104,6 +381,12 @@ export async function trackReadingActivity(article) {
 
     const targetArticleId = String(article.id || article.slug || article.title);
 
+    // 1. Identify User (Google User OR Persistent Guest Visitor) — exclude admins immediately
+    const currentUser = getCachedAuthUser() || (typeof window !== "undefined" ? window.currentUser : null);
+    if (isAdminAnalyticsExcluded(currentUser)) {
+        return;
+    }
+
     // If already tracked this exact article session in this window load, do not duplicate
     if (currentSession.articleId === targetArticleId && currentSession.historyDocId) {
         return;
@@ -114,8 +397,6 @@ export async function trackReadingActivity(article) {
 
     currentSession.articleId = targetArticleId;
 
-    // 1. Identify User (Google User OR Persistent Guest Visitor)
-    const currentUser = getCachedAuthUser() || (typeof window !== "undefined" ? window.currentUser : null);
     const isGuest = !currentUser || !currentUser.uid;
     const guestId = isGuest ? getOrCreateGuestId() : null;
 
@@ -257,7 +538,7 @@ function calculateScrollPercent() {
     const docEl = document.documentElement;
     const body = document.body;
 
-    const contentEl = document.getElementById("article-content") || 
+    const contentEl = document.getElementById("article-content") ||
                       document.getElementById("standard-article-view") ||
                       document.getElementById("art-content");
 
@@ -309,7 +590,7 @@ function listenAuthUpgrade(historyDocId) {
     isAuthUpgradeListening = true;
 
     initAuthStateListener((user) => {
-        if (user && user.uid && currentSession.historyDocId) {
+        if (user && user.uid && !isAdminAnalyticsExcluded(user) && currentSession.historyDocId) {
             syncUserProfileToFirestore(user).catch(() => {});
             try {
                 const historyRef = doc(db, "reading_history", currentSession.historyDocId);
@@ -327,10 +608,11 @@ function listenAuthUpgrade(historyDocId) {
     });
 }
 
-// Auto-sync logged-in profile whenever auth listener fires
 if (typeof window !== "undefined") {
     window.trackReadingActivity = trackReadingActivity;
+    window.trackContentView = trackContentView;
     window.syncUserProfileToFirestore = syncUserProfileToFirestore;
+    window.recordUserLoginSession = recordUserLoginSession;
     window.getOrCreateGuestId = getOrCreateGuestId;
+    window.getOrCreateAnonymousDeviceId = getOrCreateAnonymousDeviceId;
 }
-

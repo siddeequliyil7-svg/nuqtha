@@ -462,7 +462,7 @@ export async function getServiceAccountAccessToken() {
     const claimSet = Buffer.from(
         JSON.stringify({
             iss: creds.clientEmail,
-            scope: "https://www.googleapis.com/auth/datastore https://www.googleapis.com/auth/firebase",
+            scope: "https://www.googleapis.com/auth/datastore https://www.googleapis.com/auth/firebase https://www.googleapis.com/auth/identitytoolkit",
             aud: "https://oauth2.googleapis.com/token",
             iat,
             exp

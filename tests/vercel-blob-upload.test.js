@@ -69,6 +69,7 @@ registerHooks({
                     export function orderBy() { return {}; }
                     export function where() { return {}; }
                     export function limit() { return {}; }
+                    export function startAfter() { return {}; }
                     export function onSnapshot() { return () => {}; }
                     export function serverTimestamp() { return { __serverTimestamp: true }; }
                     export function getStorage() { return {}; }

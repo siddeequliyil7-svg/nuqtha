@@ -42,6 +42,13 @@ import {
 } from "./js/admin-storage-images.js";
 import { FALLBACK_ARTICLES } from "./fallback-data.js";
 import { invalidatePublicContentCaches, readArticlesListCache, writeArticlesListCache } from "./js/firestore-cache.js";
+import {
+    initAdminUsersAndViewAnalytics,
+    refreshAdminAnalyticsData,
+    setAnalyticsArticlesIndex,
+    getItemViewStats,
+    getBookTotalViewsSummary
+} from "./js/admin-analytics.js";
 
 const ADMIN_IMAGE_UPLOAD_TIMEOUT_MS = 22000;
 
@@ -845,6 +852,20 @@ function initAdminDashboard() {
     safeInit("initAuthorManager", initAuthorManager);
     safeInit("initMoreMenuManager", initMoreMenuManager);
     safeInit("initUserAnalyticsDashboard", initUserAnalyticsDashboard);
+    safeInit("initAdminUsersAndViewAnalytics", initAdminUsersAndViewAnalytics);
+    window.refreshAdminViewBadges = () => {
+        try {
+            if (Array.isArray(currentArticlesList) && currentArticlesList.length > 0) {
+                renderAdminPublishedList(currentArticlesList);
+                renderAdminBooksTab(currentArticlesList);
+                if (Array.isArray(activeBookChapters) && activeBookChapters.length > 0) {
+                    renderBookChaptersReorderList(activeBookChapters);
+                }
+            }
+        } catch (err) {
+            console.warn("[AdminAnalytics] Failed refreshing view badges:", err);
+        }
+    };
     safeInit("initLibraryAdminPanel", () => {
         const root = document.getElementById("library-admin");
         if (root) initLibraryAdmin(root);
@@ -1287,7 +1308,7 @@ function initTabNavigation() {
 
     // Check URL hash on load (e.g. #tab=published, #tab=layout, #tab=book)
     const hash = window.location.hash.replace("#tab=", "").trim();
-    if (["create", "book", "layout", "published", "authors", "menu", "analytics", "library", "reading-bg", "categories"].includes(hash)) {
+    if (["create", "book", "layout", "published", "authors", "menu", "analytics", "users", "library", "reading-bg", "categories"].includes(hash)) {
         try {
             switchAdminTab(hash);
         } catch (err) {
@@ -1316,6 +1337,10 @@ export function switchAdminTab(tabName) {
     if (tabName === "analytics") {
         if (typeof renderReadingActivityTable === "function") renderReadingActivityTable();
         if (typeof renderRegisteredUsersTable === "function") renderRegisteredUsersTable();
+    }
+
+    if (tabName === "users" || tabName === "analytics") {
+        initAdminUsersAndViewAnalytics();
     }
 
     // If switching to book tab, refresh the active book overview and all articles
@@ -4151,6 +4176,25 @@ function renderBookChaptersReorderList(chapters) {
     const listEl = document.getElementById("book-chapters-reorder-list");
     const countEl = document.getElementById("bm-chapters-count");
     if (countEl) countEl.textContent = chapters.length;
+
+    const summaryBox = document.getElementById("bm-book-views-summary");
+    if (summaryBox) {
+        if (Array.isArray(chapters) && chapters.length > 0) {
+            const summary = getBookTotalViewsSummary(activeBookCoverDoc, chapters);
+            summaryBox.classList.remove("hidden");
+            const totEl = document.getElementById("bm-book-views-total");
+            const uniqEl = document.getElementById("bm-book-views-unique");
+            const logEl = document.getElementById("bm-book-views-loggedin");
+            const pfEl = document.getElementById("bm-book-views-paidfree");
+            if (totEl) totEl.textContent = `${summary.totalViews} total`;
+            if (uniqEl) uniqEl.textContent = `${summary.uniqueViewers} unique`;
+            if (logEl) logEl.textContent = `${summary.loggedInViews} logged-in`;
+            if (pfEl) pfEl.textContent = `${summary.paidViews} paid / ${summary.freeViews} free`;
+        } else {
+            summaryBox.classList.add("hidden");
+        }
+    }
+
     if (!listEl) return;
 
     if (chapters.length === 0) {
@@ -4171,32 +4215,37 @@ function renderBookChaptersReorderList(chapters) {
     const safeChapters = Array.isArray(chapters) ? chapters : [];
     listEl.innerHTML = safeChapters.map((art, idx) => {
         const chapterThumbUrl = getArticleImageUrl(art, "");
+        const chStats = getItemViewStats("chapter", art.id);
         return `
-        <div class="chapter-reorder-item flex items-center justify-between p-3 bg-white hover:bg-slate-50 border border-slate-200/90 rounded-2xl gap-3 transition cursor-grab shadow-2xs select-none" draggable="true" data-index="${idx}" data-id="${art.id}">
+        <div class="chapter-reorder-item flex items-center justify-between p-3 bg-white hover:bg-slate-50 border border-slate-200/90 rounded-2xl gap-3 transition cursor-grab shadow-2xs select-none flex-wrap sm:flex-nowrap" draggable="true" data-index="${idx}" data-id="${escapeAdminHtml(art.id)}">
             <div class="flex items-center gap-3 min-w-0">
                 <span class="text-slate-400 hover:text-slate-600 font-bold text-lg px-1 cursor-grab" title="Drag to reorder">⠿</span>
                 <span class="w-7 h-7 rounded-lg bg-indigo-50 border border-indigo-200 text-indigo-800 font-bold text-xs flex items-center justify-center flex-shrink-0 font-english">
                     #${idx + 1}
                 </span>
                 ${chapterThumbUrl ? `
-                    <img src="${chapterThumbUrl}" alt="Thumb" class="w-10 h-10 rounded-lg object-cover flex-shrink-0 border border-slate-200" width="40" height="40" loading="lazy" data-nuqtha-cover="true">
+                    <img src="${escapeAdminHtml(chapterThumbUrl)}" alt="Thumb" class="w-10 h-10 rounded-lg object-cover flex-shrink-0 border border-slate-200" width="40" height="40" loading="lazy" data-nuqtha-cover="true">
                 ` : `
                     <span class="w-10 h-10 rounded-lg bg-amber-50 text-amber-700 flex items-center justify-center text-sm flex-shrink-0 border border-amber-200/60">📄</span>
                 `}
                 <div class="min-w-0">
-                    <h5 class="text-xs font-bold text-[#1e1b18] truncate font-['Anek_Malayalam']">${art.title}</h5>
+                    <h5 class="text-xs font-bold text-[#1e1b18] truncate font-['Anek_Malayalam']">${escapeAdminHtml(art.title || '')}</h5>
                     <p class="text-[10px] text-slate-400 font-english truncate">
-                        ${art.author || activeBookAuthor || 'NUQTHA'} • ${art.date || 'Recent'}
+                        ${escapeAdminHtml(art.author || activeBookAuthor || 'NUQTHA')} • ${escapeAdminHtml(art.date || 'Recent')}
+                    </p>
+                    <p class="text-[10px] font-bold text-indigo-700 font-english truncate mt-0.5">
+                        👁️ ${chStats.totalViews} • 👤 ${chStats.uniqueViewers} • 🔑 ${chStats.loggedInViews} • 💳 ${chStats.paidViews} / 🆓 ${chStats.freeViews}
                     </p>
                 </div>
             </div>
             <div class="flex items-center gap-1.5 flex-shrink-0">
+                <button type="button" data-action="view-item-stats" data-type="chapter" data-id="${escapeAdminHtml(art.id)}" data-title="${escapeAdminHtml(art.title || '')}" class="px-2 h-7 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-200 flex items-center justify-center text-[11px] font-bold font-english transition cursor-pointer" title="Chapter Views &amp; Audience">📊 Views</button>
                 <button type="button" class="btn-move-up w-7 h-7 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 flex items-center justify-center text-xs font-bold transition" data-index="${idx}" title="Move Up" ${idx === 0 ? 'disabled style="opacity:0.25; cursor:not-allowed;"' : ''}>▲</button>
                 <button type="button" class="btn-move-down w-7 h-7 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 flex items-center justify-center text-xs font-bold transition" data-index="${idx}" title="Move Down" ${idx === chapters.length - 1 ? 'disabled style="opacity:0.25; cursor:not-allowed;"' : ''}>▼</button>
-                <button type="button" class="btn-edit-chapter px-2.5 h-7 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-300 flex items-center justify-center text-xs font-bold transition gap-1 cursor-pointer" data-id="${art.id}" title="ഈ അധ്യായം എഡിറ്റ് ചെയ്യുക (Edit Chapter)">
+                <button type="button" class="btn-edit-chapter px-2.5 h-7 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-300 flex items-center justify-center text-xs font-bold transition gap-1 cursor-pointer" data-id="${escapeAdminHtml(art.id)}" title="ഈ അധ്യായം എഡിറ്റ് ചെയ്യുക (Edit Chapter)">
                     <span>✏️</span><span class="text-[11px] font-english hidden sm:inline">Edit</span>
                 </button>
-                <button type="button" class="btn-detach-chapter w-7 h-7 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-600 flex items-center justify-center text-xs font-bold transition ml-0.5 cursor-pointer" data-id="${art.id}" data-title="${(art.title || '').replace(/"/g, '&quot;')}" title="Remove from this book">✕</button>
+                <button type="button" class="btn-detach-chapter w-7 h-7 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-600 flex items-center justify-center text-xs font-bold transition ml-0.5 cursor-pointer" data-id="${escapeAdminHtml(art.id)}" data-title="${(art.title || '').replace(/"/g, '&quot;')}" title="Remove from this book">✕</button>
             </div>
         </div>
         `;
@@ -5002,7 +5051,9 @@ function renderAdminBooksTab(articles) {
         const safeId = escapeAdminHtml(book.id);
         const safeTitle = escapeAdminHtml(bookTitle);
         const previewUrl = escapeAdminHtml(getStoryUrl(book));
-        const chapterCount = countBookChapters(book, pool);
+        const bookChaptersList = filterAndSortChapters(book, pool);
+        const chapterCount = Math.max(countBookChapters(book, pool), bookChaptersList.length);
+        const bookViewSummary = getBookTotalViewsSummary(book, bookChaptersList);
         const coverImage = getArticleImageUrl(book);
         const bookDate = book.date || book.publishDate || "";
         const isPremium = book.isPremium === true ||
@@ -5030,6 +5081,9 @@ function renderAdminBooksTab(articles) {
                             </span>
                             <span class="text-[9px] font-bold text-indigo-700 bg-indigo-50 border border-indigo-200 px-2 py-0.5 rounded-full font-english">
                                 📖 ${chapterCount} Chapters
+                            </span>
+                            <span class="text-[9px] font-bold text-slate-700 bg-slate-100 border border-slate-200 px-2 py-0.5 rounded-full font-english" title="Total chapter views across this book">
+                                👁️ ${bookViewSummary.totalViews} views
                             </span>
                             <span class="text-[9px] font-black text-amber-900 bg-amber-100 px-2 py-0.5 rounded-full font-english">
                                 ${price > 0 ? `₹${escapeAdminHtml(price)} · PREMIUM` : "FREE"}
@@ -5346,6 +5400,7 @@ function listenToFirestoreArticles() {
         });
 
         currentArticlesList = items;
+        setAnalyticsArticlesIndex(items);
         void populateCategoryControls();
 
         saveAdminArticleCache(items);
@@ -5665,13 +5720,22 @@ export function renderAdminPublishedList(items) {
                     </div>
                 </div>
 
-                <div class="flex items-center justify-between pt-2.5 border-t border-[#ebdccb]/60 dark:border-white/10">
-                    <a href="${getStoryUrl(data)}" target="_blank" class="inline-flex items-center gap-1 text-[11px] font-bold text-[#b4532c] hover:underline font-english">
-                        <span>Live Preview</span>
-                        <svg class="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14"></path></svg>
-                    </a>
+                <div class="flex items-center justify-between pt-2.5 border-t border-[#ebdccb]/60 dark:border-white/10 flex-wrap gap-2">
+                    <div class="flex items-center gap-2.5 flex-wrap">
+                        <a href="${getStoryUrl(data)}" target="_blank" class="inline-flex items-center gap-1 text-[11px] font-bold text-[#b4532c] hover:underline font-english">
+                            <span>Live Preview</span>
+                            <svg class="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14"></path></svg>
+                        </a>
+                        ${(() => {
+                            const artStats = getItemViewStats("article", data.id);
+                            return `<span class="inline-flex items-center gap-1 text-[11px] font-bold text-slate-700 dark:text-slate-200 bg-slate-100 dark:bg-white/10 border border-slate-200 dark:border-white/10 px-2.5 py-0.5 rounded-full font-english" title="Total views and unique viewers">👁️ ${artStats.totalViews} &bull; 👤 ${artStats.uniqueViewers}</span>`;
+                        })()}
+                    </div>
 
-                    <div class="flex items-center gap-2">
+                    <div class="flex items-center gap-2 flex-wrap">
+                        <button type="button" data-action="view-item-stats" data-type="article" data-id="${escapeAdminHtml(data.id)}" data-title="${escapeAdminHtml(data.title || '')}" title="ലേഖനത്തിന്റെ വ്യൂ ചാർട്ടും വായനക്കാരും കാണുക" class="inline-flex items-center gap-1 text-xs font-bold text-indigo-700 dark:text-indigo-300 bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-500/20 border border-indigo-200 px-3 py-1 rounded-xl transition font-english cursor-pointer">
+                            <span>📊 Views</span>
+                        </button>
                         <button type="button" onclick="window.viewArticleComments('${data.id}', '${(data.title || '').replace(/'/g, "\\'")}')" title="ലേഖന അഭിപ്രായങ്ങളും ഇമെയിലുകളും കാണുക" class="inline-flex items-center gap-1 text-xs font-bold text-blue-700 dark:text-blue-300 bg-blue-50 hover:bg-blue-100 dark:bg-blue-500/20 border border-blue-200 px-3 py-1 rounded-xl transition font-english cursor-pointer">
                             <span>💬 Comments</span>
                         </button>
@@ -6783,6 +6847,7 @@ export function initUserAnalyticsDashboard() {
             refreshBtn.classList.add("opacity-50", "pointer-events-none");
             renderReadingActivityTable();
             renderRegisteredUsersTable();
+            void refreshAdminAnalyticsData();
             setTimeout(() => refreshBtn.classList.remove("opacity-50", "pointer-events-none"), 350);
         });
     }

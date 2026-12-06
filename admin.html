@@ -209,6 +209,11 @@
                 <span class="truncate">User Activity & Analytics</span>
                 <span id="tab-analytics-badge" class="tab-badge">0</span>
             </button>
+            <button type="button" class="admin-tab-btn flex-1 justify-center" data-tab="users">
+                <span class="tab-icon">👥</span>
+                <span class="truncate">Users</span>
+                <span id="tab-users-badge" class="tab-badge">0</span>
+            </button>
             <button type="button" class="admin-tab-btn flex-1 justify-center" data-tab="library">
                 <span class="tab-icon">🏛️</span>
                 <span class="truncate">ലൈബ്രറി (Library)</span>
@@ -1114,6 +1119,18 @@
                                 </span>
                             </div>
 
+                            <!-- Book Total Views & Chapter Breakdown Banner -->
+                            <div id="bm-book-views-summary" class="hidden p-4 rounded-2xl bg-indigo-50/60 border border-indigo-200 flex flex-wrap items-center justify-between gap-3 font-english">
+                                <div class="flex items-center gap-2 text-xs font-bold text-indigo-950">
+                                    <span>📊 Book Views Summary:</span>
+                                    <span id="bm-book-views-total" class="px-2.5 py-0.5 rounded-full bg-indigo-600 text-white font-black">0 total</span>
+                                    <span id="bm-book-views-unique" class="text-[11px] text-indigo-800">0 unique</span>
+                                    <span id="bm-book-views-loggedin" class="text-[11px] text-indigo-800">0 logged-in</span>
+                                    <span id="bm-book-views-paidfree" class="text-[11px] text-emerald-800 font-bold">0 paid / 0 free</span>
+                                </div>
+                                <span class="text-[10px] text-indigo-700">Counts only opened chapters (admin &amp; drafts excluded)</span>
+                            </div>
+
                             <!-- Interactive Reordering List -->
                             <div id="book-chapters-reorder-list" class="space-y-2 min-h-[80px]">
                                 <p class="text-xs text-center py-6 text-slate-400">അധ്യായങ്ങൾ ലോഡ് ചെയ്യുന്നു...</p>
@@ -1657,6 +1674,42 @@
                     </div>
                 </div>
 
+                <!-- 1.5 Top 10 Articles, Top 10 Chapters & Most Active Users -->
+                <div class="bg-white p-6 rounded-3xl border border-[#ebdccb] shadow-sm space-y-4">
+                    <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-[#ebdccb]/60 pb-4">
+                        <div>
+                            <h3 class="text-base font-bold text-[#1e1b18]">Top Viewed Articles, Chapters &amp; Most Active Readers</h3>
+                            <p class="text-xs text-[#8c7a6b] mt-0.5 font-english">Verified view counts (30m deduplicated, admin &amp; bot traffic excluded)</p>
+                        </div>
+                        <div class="flex items-center gap-1.5 font-english">
+                            <button type="button" data-analytics-timeframe="7d" class="px-3 py-1.5 rounded-xl bg-[#b4532c] text-white text-xs font-bold font-english cursor-pointer">7 Days</button>
+                            <button type="button" data-analytics-timeframe="30d" class="px-3 py-1.5 rounded-xl bg-white border border-[#ebdccb] text-[#4a3c33] text-xs font-bold font-english cursor-pointer hover:border-[#b4532c]">30 Days</button>
+                            <button type="button" data-analytics-timeframe="all" class="px-3 py-1.5 rounded-xl bg-white border border-[#ebdccb] text-[#4a3c33] text-xs font-bold font-english cursor-pointer hover:border-[#b4532c]">All Time</button>
+                        </div>
+                    </div>
+
+                    <div class="grid grid-cols-1 lg:grid-cols-3 gap-4">
+                        <div class="space-y-2">
+                            <h4 class="text-xs font-black uppercase tracking-wider text-[#b4532c] font-english">Top 10 Articles</h4>
+                            <div id="top-articles-list" class="space-y-2">
+                                <p class="text-xs text-[#8c7a6b] py-6 text-center font-english">Loading top articles...</p>
+                            </div>
+                        </div>
+                        <div class="space-y-2">
+                            <h4 class="text-xs font-black uppercase tracking-wider text-indigo-700 font-english">Top 10 Chapters</h4>
+                            <div id="top-chapters-list" class="space-y-2">
+                                <p class="text-xs text-[#8c7a6b] py-6 text-center font-english">Loading top chapters...</p>
+                            </div>
+                        </div>
+                        <div class="space-y-2">
+                            <h4 class="text-xs font-black uppercase tracking-wider text-emerald-700 font-english">Most Active Users</h4>
+                            <div id="most-active-users-list" class="space-y-2">
+                                <p class="text-xs text-[#8c7a6b] py-6 text-center font-english">Loading active users...</p>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
                 <!-- 2. Live Reading Activity Stream -->
                 <div class="bg-white p-6 rounded-3xl border border-[#ebdccb] shadow-sm space-y-4">
                     <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-[#ebdccb]/60 pb-4">
@@ -1735,6 +1788,122 @@
                                 </tr>
                             </tbody>
                         </table>
+                    </div>
+                </div>
+
+            </div>
+        </div>
+
+        <!-- ═══════════════════════════════════════════════════════════
+             TAB 7B: LOGGED-IN USERS DIRECTORY (ADMIN ONLY)
+             ═══════════════════════════════════════════════════════════ -->
+        <div class="admin-tab-pane" data-pane="users">
+            <div class="max-w-5xl mx-auto space-y-6">
+
+                <!-- Header Banner -->
+                <div class="bg-gradient-to-r from-[#1e293b] via-[#334155] to-[#0f172a] text-white p-6 md:p-8 rounded-3xl shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-4 border border-slate-700">
+                    <div>
+                        <div class="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-white/10 text-emerald-300 text-[11px] font-bold uppercase tracking-wider font-english mb-2.5">
+                            <span>👥 Logged-in Readers</span>
+                            <span class="w-2 h-2 rounded-full bg-emerald-400"></span>
+                        </div>
+                        <h2 class="text-xl md:text-2xl font-black font-english">Registered Users Directory</h2>
+                        <p class="text-xs text-slate-300 mt-1 max-w-xl font-english">
+                            Admin accounts are excluded automatically. Tap any reader to inspect login activity, purchases, recent reads, or delete analytics data.
+                        </p>
+                    </div>
+                    <div class="flex items-center gap-2 flex-wrap font-english">
+                        <button type="button" id="backfill-users-btn" class="px-3.5 py-2 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/30 text-amber-200 text-xs font-bold transition cursor-pointer">
+                            🔄 Backfill Existing Users
+                        </button>
+                        <button type="button" id="export-users-csv-btn" class="px-3.5 py-2 rounded-xl bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/30 text-emerald-200 text-xs font-bold transition cursor-pointer">
+                            ⬇️ Export CSV
+                        </button>
+                        <button type="button" id="refresh-users-btn" class="px-3.5 py-2 rounded-xl bg-white/15 hover:bg-white/25 text-white text-xs font-bold transition cursor-pointer">
+                            ↻ Refresh
+                        </button>
+                    </div>
+                </div>
+
+                <!-- Summary Stat Cards -->
+                <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3 font-english">
+                    <div class="p-4 bg-white rounded-2xl border border-[#ebdccb] shadow-xs">
+                        <div class="text-[11px] font-bold uppercase tracking-wider text-[#8c7a6b]">Total Users</div>
+                        <div id="users-stat-total" class="text-2xl font-black text-[#1e1b18] mt-1">0</div>
+                    </div>
+                    <div class="p-4 bg-white rounded-2xl border border-[#ebdccb] shadow-xs">
+                        <div class="text-[11px] font-bold uppercase tracking-wider text-[#8c7a6b]">New Today</div>
+                        <div id="users-stat-today" class="text-2xl font-black text-blue-700 mt-1">0</div>
+                    </div>
+                    <div class="p-4 bg-white rounded-2xl border border-[#ebdccb] shadow-xs">
+                        <div class="text-[11px] font-bold uppercase tracking-wider text-[#8c7a6b]">New in 7 Days</div>
+                        <div id="users-stat-new7d" class="text-2xl font-black text-indigo-700 mt-1">0</div>
+                    </div>
+                    <div class="p-4 bg-white rounded-2xl border border-[#ebdccb] shadow-xs">
+                        <div class="text-[11px] font-bold uppercase tracking-wider text-[#8c7a6b]">Active in 7 Days</div>
+                        <div id="users-stat-active7d" class="text-2xl font-black text-[#b4532c] mt-1">0</div>
+                    </div>
+                    <div class="p-4 bg-white rounded-2xl border border-[#ebdccb] shadow-xs col-span-2 sm:col-span-1">
+                        <div class="text-[11px] font-bold uppercase tracking-wider text-[#8c7a6b]">With Purchases</div>
+                        <div id="users-stat-paid" class="text-2xl font-black text-emerald-700 mt-1">0</div>
+                    </div>
+                </div>
+
+                <!-- Search, Sort, Filter & List -->
+                <div class="bg-white p-5 md:p-6 rounded-3xl border border-[#ebdccb] shadow-sm space-y-4">
+                    <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 font-english">
+                        <input type="search" id="users-search-input" placeholder="Search by name, email, or UID..." class="w-full text-xs px-3.5 py-2.5 rounded-xl border border-[#ebdccb] bg-[#fbf7ee]/40 outline-none focus:border-[#b4532c]">
+                        <select id="users-sort-select" class="w-full text-xs font-bold px-3.5 py-2.5 rounded-xl border border-[#ebdccb] bg-[#fbf7ee]/40 outline-none focus:border-[#b4532c]">
+                            <option value="lastLogin">Sort: Last Login</option>
+                            <option value="newest">Sort: Newest Signups</option>
+                            <option value="mostActive">Sort: Most Active (Logins)</option>
+                        </select>
+                        <select id="users-filter-select" class="w-full text-xs font-bold px-3.5 py-2.5 rounded-xl border border-[#ebdccb] bg-[#fbf7ee]/40 outline-none focus:border-[#b4532c]">
+                            <option value="all">Filter: All Readers</option>
+                            <option value="paid">Filter: Paid Books/Chapters</option>
+                            <option value="free">Filter: Free Readers Only</option>
+                        </select>
+                    </div>
+
+                    <!-- Mobile-friendly Cards (< md) -->
+                    <div id="users-mobile-cards" class="grid grid-cols-1 gap-3 md:hidden">
+                        <p class="text-xs text-center py-6 text-[#8c7a6b] font-english">Loading readers...</p>
+                    </div>
+
+                    <!-- Desktop Table (>= md) -->
+                    <div class="hidden md:block overflow-x-auto">
+                        <table class="w-full text-left text-xs border-collapse">
+                            <thead>
+                                <tr class="border-b border-[#ebdccb] text-[#8c7a6b] font-english uppercase tracking-wider text-[11px]">
+                                    <th class="py-3 px-3">Reader &amp; Device</th>
+                                    <th class="py-3 px-3">Email</th>
+                                    <th class="py-3 px-3">Provider</th>
+                                    <th class="py-3 px-3">First Login</th>
+                                    <th class="py-3 px-3">Last Login</th>
+                                    <th class="py-3 px-3 text-center">Logins</th>
+                                    <th class="py-3 px-3 text-center">Paid</th>
+                                    <th class="py-3 px-3">Last Viewed</th>
+                                </tr>
+                            </thead>
+                            <tbody id="users-table-tbody" class="divide-y divide-[#ebdccb]/40">
+                                <tr>
+                                    <td colspan="8" class="py-8 text-center text-[#8c7a6b] font-english">Loading users directory...</td>
+                                </tr>
+                            </tbody>
+                        </table>
+                    </div>
+
+                    <!-- Cursor Pagination Controls (25 per page) -->
+                    <div class="flex items-center justify-between pt-3 border-t border-[#f0e6d6] font-english">
+                        <span id="users-pagination-info" class="text-xs text-[#8c7a6b]">Page 1</span>
+                        <div class="flex items-center gap-2">
+                            <button type="button" id="users-prev-page-btn" disabled class="px-3 py-1.5 rounded-xl border border-[#ebdccb] text-xs font-bold text-[#4a3c33] disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed hover:bg-[#fbf7ee]">
+                                ← Previous
+                            </button>
+                            <button type="button" id="users-next-page-btn" disabled class="px-3 py-1.5 rounded-xl border border-[#ebdccb] text-xs font-bold text-[#4a3c33] disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed hover:bg-[#fbf7ee]">
+                                Next →
+                            </button>
+                        </div>
                     </div>
                 </div>
 
@@ -1936,6 +2105,38 @@
             </div>
             <div id="modal-comments-body" class="p-5 overflow-y-auto space-y-3 flex-1">
                 <p class="text-xs text-slate-400 text-center py-8">അഭിപ്രായങ്ങൾ പരിശോധിക്കുന്നു...</p>
+            </div>
+        </div>
+    </div>
+
+    <!-- ═══════════ Admin User Detail Modal ═══════════ -->
+    <div id="admin-user-detail-modal" class="fixed inset-0 bg-black/60 backdrop-blur-xs z-50 flex items-center justify-center p-4 hidden">
+        <div class="bg-white rounded-3xl max-w-2xl w-full max-h-[88vh] flex flex-col shadow-2xl border border-[#ebdccb] overflow-hidden">
+            <div class="p-5 border-b border-[#f0e6d6] flex items-center justify-between bg-[#fbf7ee]">
+                <div>
+                    <span class="text-[10px] uppercase tracking-wider font-black text-[#b4532c] font-english block">Reader Account Details</span>
+                    <h3 id="user-detail-modal-title" class="text-base font-black text-[#1e1b18] truncate max-w-md">Reader</h3>
+                </div>
+                <button type="button" id="close-user-detail-modal-btn" class="w-8 h-8 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-700 flex items-center justify-center font-bold text-sm transition cursor-pointer">✕</button>
+            </div>
+            <div id="user-detail-modal-body" class="p-5 overflow-y-auto flex-1">
+                <p class="text-xs text-slate-400 text-center py-8 font-english">Loading user profile...</p>
+            </div>
+        </div>
+    </div>
+
+    <!-- ═══════════ Admin Item View Stats Modal ═══════════ -->
+    <div id="admin-item-stats-modal" class="fixed inset-0 bg-black/60 backdrop-blur-xs z-50 flex items-center justify-center p-4 hidden">
+        <div class="bg-white rounded-3xl max-w-2xl w-full max-h-[88vh] flex flex-col shadow-2xl border border-[#ebdccb] overflow-hidden">
+            <div class="p-5 border-b border-[#f0e6d6] flex items-center justify-between bg-[#fbf7ee]">
+                <div>
+                    <span class="text-[10px] uppercase tracking-wider font-black text-indigo-700 font-english block">Content Views &amp; Audience</span>
+                    <h3 id="item-stats-modal-title" class="text-base font-black text-[#1e1b18] truncate max-w-md">View Statistics</h3>
+                </div>
+                <button type="button" id="close-item-stats-modal-btn" class="w-8 h-8 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-700 flex items-center justify-center font-bold text-sm transition cursor-pointer">✕</button>
+            </div>
+            <div id="item-stats-modal-body" class="p-5 overflow-y-auto flex-1">
+                <p class="text-xs text-slate-400 text-center py-8 font-english">Loading stats...</p>
             </div>
         </div>
     </div>
