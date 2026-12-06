@@ -170,7 +170,15 @@ function uploadBlobToStorage(blob, path, options = {}) {
           message: "Uploading..."
         });
       }
-    }, error => finish(reject, error), async () => {
+    }, error => {
+      console.warn("[Firebase Storage] Upload failed:", {
+        code: error?.code || "",
+        status: error?.status_ ?? error?.status ?? error?.customData?.httpResponseCode ?? null,
+        serverResponse: error?.serverResponse ?? error?.serverResponse_ ?? error?.customData?.serverResponse ?? null,
+        message: error?.message || String(error || "")
+      });
+      finish(reject, error);
+    }, async () => {
       try {
         finish(resolve, await getDownloadURL(task.snapshot.ref));
       } catch (error) {

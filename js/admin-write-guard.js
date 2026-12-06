@@ -34,6 +34,7 @@ function runAdminWrite(writeOperation, args, options = {}) {
         successMsg: options.successMsg || "Saved successfully.",
         nested: true,
         logError: options.logError,
+        showErrorToast: options.showErrorToast,
         rethrow: true
     }).then(result => {
         if (result?.skipped) throw new Error("Another admin action is in progress. Please retry.");
@@ -85,6 +86,7 @@ export function uploadFile(file, path, options = {}) {
         loadingText: "Uploading...",
         successMsg: "Upload complete.",
         progressArgumentIndex: 2,
-        logError: false
+        logError: false,
+        showErrorToast: options.showErrorToast
     });
 }

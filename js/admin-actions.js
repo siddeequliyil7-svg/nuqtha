@@ -226,7 +226,7 @@ export async function runAction(button, asyncFn, options = {}) {
     } catch (error) {
         if (options.logError !== false) console.error("[Admin Action] Action failed:", error);
         focusInvalidField(error, options.form);
-        showToast(formatActionError(error), "error");
+        if (options.showErrorToast !== false) showToast(formatActionError(error), "error");
         if (options.rethrow) throw error;
         return { ok: false, error };
     } finally {

@@ -2698,10 +2698,12 @@ function initBookCoverUploader() {
         } catch (_) {}
 
         compressAdminImage(file).then(compressed => {
+            if (!bookCoverChanged || selectedBookCoverFile !== file) return;
             selectedBookCoverBase64 = compressed;
             if (previewImg && !previewImg.src.startsWith("blob:")) previewImg.src = compressed;
             clearCoverError();
         }).catch(error => {
+            if (!bookCoverChanged || selectedBookCoverFile !== file) return;
             console.error("[Admin] Book cover compression failed:", error);
             showCoverError("ചിത്രം തയ്യാറാക്കുന്നതിൽ തടസ്സം നേരിട്ടു.");
         });
@@ -2775,6 +2777,91 @@ function restoreBookMetadataButtons() {
         button.disabled = false;
         if (button.dataset.defaultHtml) button.innerHTML = button.dataset.defaultHtml;
     });
+}
+
+async function resolveBookCoverImageFieldsForSave({
+    savedDocId,
+    bookCoverChanged,
+    bookCoverSource,
+    selectedBookCoverBase64 = "",
+    existingCoverImage = "",
+    baseBookDocument = {},
+    imageUploadFailures = [],
+    uploadCoverFn = uploadCoverAndThumbToStorage,
+    uploadFileFn = uploadFile,
+    compressImageFn = compressAdminImage,
+    fitInlineImageFn = fitInlineImageDataUrl,
+    resolveFallbackFn = resolveAdminImageFallback,
+    timeoutMs = ADMIN_IMAGE_UPLOAD_TIMEOUT_MS
+} = {}) {
+    if (bookCoverChanged && bookCoverSource) {
+        try {
+            const { fullUrl, thumbUrl } = await uploadCoverFn({
+                folderPrefix: `books/${savedDocId}`,
+                coverSource: bookCoverSource,
+                thumbSource: bookCoverSource,
+                existingFullUrl: existingCoverImage,
+                existingThumbUrl: existingCoverImage,
+                uploadFileFn: (blob, storagePath, uploadOpts = {}) =>
+                    uploadFileFn(blob, storagePath, { ...uploadOpts, showErrorToast: false }),
+                timeoutMs
+            });
+            return buildStorageImageFields(fullUrl, thumbUrl);
+        } catch (uploadError) {
+            if (
+                uploadError?.code === "admin/not-authenticated" ||
+                uploadError?.code === "admin/permission-denied"
+            ) {
+                throw uploadError;
+            }
+            console.warn("[NUQTHA ADMIN] Book cover Storage upload failed; falling back to compact Firestore cover.", {
+                code: uploadError?.code || "",
+                status: uploadError?.status ?? uploadError?.status_ ?? null,
+                serverResponse: uploadError?.serverResponse ?? uploadError?.customData?.serverResponse ?? null,
+                message: uploadError?.message || String(uploadError || "")
+            });
+
+            let inlineCandidate = isInlineDataImageUrl(selectedBookCoverBase64) ? selectedBookCoverBase64 : "";
+            if (!inlineCandidate) {
+                if (typeof Blob !== "undefined" && bookCoverSource instanceof Blob) {
+                    try {
+                        inlineCandidate = await compressImageFn(bookCoverSource, 1200, 140 * 1024);
+                    } catch (compressError) {
+                        console.warn("[NUQTHA ADMIN] Book cover inline compression failed:", compressError);
+                    }
+                } else if (isInlineDataImageUrl(bookCoverSource)) {
+                    inlineCandidate = bookCoverSource;
+                }
+            }
+
+            if (inlineCandidate && isInlineDataImageUrl(inlineCandidate)) {
+                try {
+                    inlineCandidate = await fitInlineImageFn(inlineCandidate, 140 * 1024);
+                } catch (fitError) {
+                    console.warn("[NUQTHA ADMIN] Book cover inline resize failed:", fitError);
+                }
+            }
+
+            const resolvedFallback = resolveFallbackFn(inlineCandidate, existingCoverImage, baseBookDocument);
+            const safeFallback = isPlaceholderImageUrl(resolvedFallback) ? "" : sanitizeImageUrl(resolvedFallback);
+            if (safeFallback) {
+                if (safeFallback !== inlineCandidate) {
+                    imageUploadFailures.push({ label: "book cover", error: uploadError });
+                }
+                return buildPreservedOrStorageImageFields(safeFallback, safeFallback);
+            }
+
+            imageUploadFailures.push({ label: "book cover", error: uploadError });
+            return buildStorageImageFields("", "");
+        }
+    }
+
+    if (bookCoverChanged && !selectedBookCoverBase64 && !bookCoverSource) {
+        return buildStorageImageFields("", "");
+    }
+
+    const safeExistingBookCover = existingCoverImage || selectedBookCoverBase64 || "";
+    return buildPreservedOrStorageImageFields(safeExistingBookCover, safeExistingBookCover);
 }
 
 /* ═══════════ 2. BOOK SWITCHER & STEP 1 SAVING ═══════════ */
@@ -2920,25 +3007,15 @@ async function handleSaveBookStep1(e) {
         });
         const savedDocId = existing ? existing.id : targetBookId;
         const bookCoverSource = selectedBookCoverFile || (bookCoverChanged ? cleanSelectedBookCover : "") || "";
-        let bookImageFields = {};
-
-        if (bookCoverChanged && bookCoverSource) {
-            const { fullUrl, thumbUrl } = await uploadCoverAndThumbToStorage({
-                folderPrefix: `books/${savedDocId}`,
-                coverSource: bookCoverSource,
-                thumbSource: bookCoverSource,
-                existingFullUrl: existingCoverImage,
-                existingThumbUrl: existingCoverImage,
-                uploadFileFn: uploadFile,
-                timeoutMs: ADMIN_IMAGE_UPLOAD_TIMEOUT_MS
-            });
-            bookImageFields = buildStorageImageFields(fullUrl, thumbUrl);
-        } else if (bookCoverChanged && !cleanSelectedBookCover && !selectedBookCoverFile) {
-            bookImageFields = buildStorageImageFields("", "");
-        } else {
-            const safeExistingBookCover = existingCoverImage || cleanSelectedBookCover || "";
-            bookImageFields = buildPreservedOrStorageImageFields(safeExistingBookCover, safeExistingBookCover);
-        }
+        const bookImageFields = await resolveBookCoverImageFieldsForSave({
+            savedDocId,
+            bookCoverChanged,
+            bookCoverSource,
+            selectedBookCoverBase64: cleanSelectedBookCover,
+            existingCoverImage,
+            baseBookDocument,
+            imageUploadFailures
+        });
 
         const payload = {
             title: name,

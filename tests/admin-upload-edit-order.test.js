@@ -9,7 +9,7 @@ import {
     isInlineDataImageUrl,
     uploadCoverAndThumbToStorage
 } from "../js/admin-storage-images.js";
-import { getAdminImageFields, isPlaceholderImageUrl } from "../js/admin-image-fallback.js";
+import { getAdminImageFields, isPlaceholderImageUrl, resolveAdminImageFallback } from "../js/admin-image-fallback.js";
 import { sanitizeImageUrl } from "../schema-validator.js";
 
 function runTests() {
@@ -112,6 +112,140 @@ function runTests() {
             assert.ok(adminJs.includes("if (btn.disabled) return;\n            btn.disabled = true;"), "Detach button must lock against double clicks");
             assert.ok(adminActionsJs.includes("button.dataset.defaultHtml || originalHtml"), "runAction success feedback must restore updated dataset.defaultHtml after mode switches");
             console.log("  [OK] 5. Chapter order preservation on attach, deleteArticle cleanup, detach locking, and button label restore verified.");
+        }
+
+        // 6. Verify resolveBookCoverImageFieldsForSave handles storage/unknown cleanly and keeps Storage success / auth errors intact
+        {
+            const resolveFnMatch = adminJs.match(/async function resolveBookCoverImageFieldsForSave\([\s\S]*?\n\}(?=\r?\n)/);
+            const buildFnMatch = adminJs.match(/function buildPreservedOrStorageImageFields\(fullUrl, thumbUrl = fullUrl\)[\s\S]*?\n\}/);
+            assert.ok(resolveFnMatch, "admin.js must define resolveBookCoverImageFieldsForSave");
+            assert.ok(buildFnMatch, "admin.js must define buildPreservedOrStorageImageFields");
+
+            const storageWarnPayloads = [];
+            const ctx = {
+                Blob,
+                ADMIN_IMAGE_UPLOAD_TIMEOUT_MS: 22000,
+                buildStorageImageFields,
+                getAdminImageFields,
+                isInlineDataImageUrl,
+                isPlaceholderImageUrl,
+                sanitizeImageUrl,
+                resolveAdminImageFallback,
+                uploadCoverAndThumbToStorage,
+                uploadFile: async () => "",
+                compressAdminImage: async () => "",
+                fitInlineImageDataUrl: async (val) => val,
+                console: {
+                    ...console,
+                    warn: (...args) => storageWarnPayloads.push(args)
+                }
+            };
+            vm.createContext(ctx);
+            vm.runInContext(`${buildFnMatch[0]}\n${resolveFnMatch[0]}`, ctx);
+
+            const fakeBlob = new Blob(["fake-cover"], { type: "image/jpeg" });
+            const compactCover = "data:image/webp;base64,UklGRh4AAABXRUJQVlA4TBEAAAAvAAAAAAfQ//73v/+BiOh/AAA=";
+            const baseBookDocument = {
+                title: "ഖിലാഫത്തുർറാശിദ",
+                bookName: "ഖിലാഫത്തുർറാശിദ",
+                slug: "khilaaphathurraa",
+                bookSlug: "khilaaphathurraa",
+                isBook: true,
+                status: "published"
+            };
+
+            // Case A: Simulated Firebase Storage HTTP 404 -> storage/unknown with pre-compressed selectedBookCoverBase64
+            let receivedShowErrorToastFlag = null;
+            const storage404Error = Object.assign(
+                new Error("Firebase Storage: An unknown error occurred, please check the error payload for server response. (storage/unknown)"),
+                {
+                    code: "storage/unknown",
+                    status_: 404,
+                    serverResponse: '{\n  "error": {\n    "code": 404,\n    "message": "Not Found."\n  }\n}'
+                }
+            );
+            const failuresA = [];
+            const fallbackFieldsA = await ctx.resolveBookCoverImageFieldsForSave({
+                savedDocId: "book-new-1",
+                bookCoverChanged: true,
+                bookCoverSource: fakeBlob,
+                selectedBookCoverBase64: compactCover,
+                existingCoverImage: "",
+                baseBookDocument,
+                imageUploadFailures: failuresA,
+                uploadCoverFn: async ({ uploadFileFn }) => {
+                    await uploadFileFn(fakeBlob, "books/book-new-1/full", {});
+                },
+                uploadFileFn: async (_blob, _path, opts) => {
+                    receivedShowErrorToastFlag = opts?.showErrorToast;
+                    throw storage404Error;
+                }
+            });
+            assert.equal(receivedShowErrorToastFlag, false, "Book cover upload should suppress redundant error toast on recoverable Storage error");
+            assert.equal(fallbackFieldsA.imageUrl, compactCover, "Fallback must save compact inline cover to imageUrl");
+            assert.equal(fallbackFieldsA.coverImage, "", "Duplicate inline alias coverImage must stay empty");
+            assert.equal(fallbackFieldsA.thumbnailUrl, "", "Duplicate inline alias thumbnailUrl must stay empty");
+            assert.equal(fallbackFieldsA.imageBase64, "", "Legacy imageBase64 must stay empty");
+            assert.equal(failuresA.length, 0, "Successful compact inline fallback should not append an upload failure warning");
+            assert.ok(storageWarnPayloads.some(args => args[1]?.status === 404 && args[1]?.code === "storage/unknown"), "Diagnostic warning must log HTTP status & code");
+
+            // Case B: Simulated storage/unknown before handleCoverFile compression finishes (selectedBookCoverBase64 empty)
+            const failuresB = [];
+            let compressedCalled = false;
+            let fittedCalled = false;
+            const fallbackFieldsB = await ctx.resolveBookCoverImageFieldsForSave({
+                savedDocId: "book-new-2",
+                bookCoverChanged: true,
+                bookCoverSource: fakeBlob,
+                selectedBookCoverBase64: "",
+                existingCoverImage: "",
+                baseBookDocument,
+                imageUploadFailures: failuresB,
+                uploadCoverFn: async () => { throw storage404Error; },
+                compressImageFn: async () => {
+                    compressedCalled = true;
+                    return compactCover;
+                },
+                fitInlineImageFn: async (val) => {
+                    fittedCalled = true;
+                    return val;
+                }
+            });
+            assert.equal(compressedCalled, true, "Fallback should compress cover Blob when pre-compressed base64 is not ready");
+            assert.equal(fittedCalled, true, "Fallback should clamp inline data URI size before saving");
+            assert.equal(fallbackFieldsB.imageUrl, compactCover);
+            assert.equal(failuresB.length, 0);
+
+            // Case C: Auth error must propagate untouched
+            await assert.rejects(
+                () => ctx.resolveBookCoverImageFieldsForSave({
+                    savedDocId: "book-auth-test",
+                    bookCoverChanged: true,
+                    bookCoverSource: fakeBlob,
+                    selectedBookCoverBase64: compactCover,
+                    uploadCoverFn: async () => {
+                        const authErr = new Error("Please sign in as admin.");
+                        authErr.code = "admin/not-authenticated";
+                        throw authErr;
+                    }
+                }),
+                err => err?.code === "admin/not-authenticated"
+            );
+
+            // Case D: Storage success must preserve HTTPS Storage fields
+            const successFields = await ctx.resolveBookCoverImageFieldsForSave({
+                savedDocId: "book-https-1",
+                bookCoverChanged: true,
+                bookCoverSource: fakeBlob,
+                selectedBookCoverBase64: compactCover,
+                uploadCoverFn: async () => ({
+                    fullUrl: "https://firebasestorage.googleapis.com/v0/b/nuqtha-c0900.firebasestorage.app/o/books%2Fbook-https-1%2Ffull.jpg",
+                    thumbUrl: "https://firebasestorage.googleapis.com/v0/b/nuqtha-c0900.firebasestorage.app/o/books%2Fbook-https-1%2Fthumb.jpg"
+                })
+            });
+            assert.equal(successFields.imageUrl, "https://firebasestorage.googleapis.com/v0/b/nuqtha-c0900.firebasestorage.app/o/books%2Fbook-https-1%2Ffull.jpg");
+            assert.equal(successFields.thumbnailUrl, "https://firebasestorage.googleapis.com/v0/b/nuqtha-c0900.firebasestorage.app/o/books%2Fbook-https-1%2Fthumb.jpg");
+            console.log("  [OK] 6. Book cover save handles storage/unknown cleanly via compact Firestore fallback without breaking auth or HTTPS Storage uploads.");
         }
 
         console.log("==================================================");
