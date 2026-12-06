@@ -26,6 +26,15 @@ const ALLOWED_IMAGE_HOSTS = new Set([
     "nuqtha-official.vercel.app"
 ]);
 
+function isAllowedUrlHost(hostname = "", allowedHosts = ALLOWED_IMAGE_HOSTS) {
+    const lower = String(hostname || "").trim().toLowerCase();
+    if (allowedHosts.has(lower)) return true;
+    if (allowedHosts === ALLOWED_IMAGE_HOSTS) {
+        return lower.endsWith(".public.blob.vercel-storage.com") || lower.endsWith(".blob.vercel-storage.com");
+    }
+    return false;
+}
+
 function validateHttpsAllowlistUrl(rawUrl, allowedHosts = ALLOWED_IMAGE_HOSTS) {
     if (!rawUrl || typeof rawUrl !== "string") return "";
     const trimmed = rawUrl.trim();
@@ -36,7 +45,7 @@ function validateHttpsAllowlistUrl(rawUrl, allowedHosts = ALLOWED_IMAGE_HOSTS) {
             : new URL(trimmed);
         if (parsed.protocol !== "https:") return "";
         if (parsed.username || parsed.password) return "";
-        if (!allowedHosts.has(parsed.hostname.toLowerCase())) return "";
+        if (!isAllowedUrlHost(parsed.hostname, allowedHosts)) return "";
         return parsed.href;
     } catch (_) {
         return "";

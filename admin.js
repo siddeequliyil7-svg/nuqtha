@@ -103,11 +103,11 @@ function showOptionalImageUploadWarning(failures, recordLabel) {
     const networkFailure = failures.some(({ error }) => {
         const detail = `${error?.code || ""} ${error?.message || error}`;
         return error?.name === "TypeError" ||
-            /cors|network|offline|failed to fetch|load failed|timeout|retry-limit-exceeded|network-request-failed|storage\/unknown/i.test(detail);
+            /cors|network|offline|failed to fetch|load failed|timeout|retry-limit-exceeded|network-request-failed|storage\/unknown|blob\//i.test(detail);
     });
     const labels = failures.map(({ label }) => label).join(", ");
     const reason = networkFailure
-        ? " A Firebase Storage network or CORS error may have caused this."
+        ? " An image upload network or server configuration error may have caused this."
         : "";
     showGlobalStatus(
         `${recordLabel} metadata was saved, but the ${labels} upload failed.${reason} A safe selected image or existing image URL was kept where available.`,
@@ -2808,51 +2808,13 @@ async function resolveBookCoverImageFieldsForSave({
             });
             return buildStorageImageFields(fullUrl, thumbUrl);
         } catch (uploadError) {
-            if (
-                uploadError?.code === "admin/not-authenticated" ||
-                uploadError?.code === "admin/permission-denied"
-            ) {
-                throw uploadError;
-            }
-            console.warn("[NUQTHA ADMIN] Book cover Storage upload failed; falling back to compact Firestore cover.", {
+            console.warn("[NUQTHA ADMIN] Book cover upload failed:", {
                 code: uploadError?.code || "",
                 status: uploadError?.status ?? uploadError?.status_ ?? null,
                 serverResponse: uploadError?.serverResponse ?? uploadError?.customData?.serverResponse ?? null,
                 message: uploadError?.message || String(uploadError || "")
             });
-
-            let inlineCandidate = isInlineDataImageUrl(selectedBookCoverBase64) ? selectedBookCoverBase64 : "";
-            if (!inlineCandidate) {
-                if (typeof Blob !== "undefined" && bookCoverSource instanceof Blob) {
-                    try {
-                        inlineCandidate = await compressImageFn(bookCoverSource, 1200, 140 * 1024);
-                    } catch (compressError) {
-                        console.warn("[NUQTHA ADMIN] Book cover inline compression failed:", compressError);
-                    }
-                } else if (isInlineDataImageUrl(bookCoverSource)) {
-                    inlineCandidate = bookCoverSource;
-                }
-            }
-
-            if (inlineCandidate && isInlineDataImageUrl(inlineCandidate)) {
-                try {
-                    inlineCandidate = await fitInlineImageFn(inlineCandidate, 140 * 1024);
-                } catch (fitError) {
-                    console.warn("[NUQTHA ADMIN] Book cover inline resize failed:", fitError);
-                }
-            }
-
-            const resolvedFallback = resolveFallbackFn(inlineCandidate, existingCoverImage, baseBookDocument);
-            const safeFallback = isPlaceholderImageUrl(resolvedFallback) ? "" : sanitizeImageUrl(resolvedFallback);
-            if (safeFallback) {
-                if (safeFallback !== inlineCandidate) {
-                    imageUploadFailures.push({ label: "book cover", error: uploadError });
-                }
-                return buildPreservedOrStorageImageFields(safeFallback, safeFallback);
-            }
-
-            imageUploadFailures.push({ label: "book cover", error: uploadError });
-            return buildStorageImageFields("", "");
+            throw uploadError;
         }
     }
 
@@ -3107,6 +3069,8 @@ async function handleSaveBookStep1(e) {
         selectedBookCoverBase64 = bookImageFields.imageUrl || "";
         const bookCoverInput = document.getElementById("book-cover-input");
         if (bookCoverInput) bookCoverInput.value = "";
+        const bookPreviewImg = document.getElementById("book-image-preview");
+        if (bookPreviewImg && bookImageFields.imageUrl) bookPreviewImg.src = bookImageFields.imageUrl;
         invalidateAdminArticleCache();
         await bumpContentMetaVersion({ docId: savedDocId, action: existing ? "update-book" : "create-book" });
 

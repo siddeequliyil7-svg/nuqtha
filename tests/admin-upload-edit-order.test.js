@@ -114,7 +114,7 @@ function runTests() {
             console.log("  [OK] 5. Chapter order preservation on attach, deleteArticle cleanup, detach locking, and button label restore verified.");
         }
 
-        // 6. Verify resolveBookCoverImageFieldsForSave handles storage/unknown cleanly and keeps Storage success / auth errors intact
+        // 6. Verify resolveBookCoverImageFieldsForSave propagates upload/auth errors cleanly (no base64 bloat) and saves Vercel Blob HTTPS URLs
         {
             const resolveFnMatch = adminJs.match(/async function resolveBookCoverImageFieldsForSave\([\s\S]*?\n\}(?=\r?\n)/);
             const buildFnMatch = adminJs.match(/function buildPreservedOrStorageImageFields\(fullUrl, thumbUrl = fullUrl\)[\s\S]*?\n\}/);
@@ -154,69 +154,40 @@ function runTests() {
                 status: "published"
             };
 
-            // Case A: Simulated Firebase Storage HTTP 404 -> storage/unknown with pre-compressed selectedBookCoverBase64
+            // Case A: Upload error (e.g. 503/500/413/404) must reject cleanly instead of writing base64 into Firestore
             let receivedShowErrorToastFlag = null;
-            const storage404Error = Object.assign(
-                new Error("Firebase Storage: An unknown error occurred, please check the error payload for server response. (storage/unknown)"),
+            const blobUploadError = Object.assign(
+                new Error("Server Blob storage is not configured."),
                 {
-                    code: "storage/unknown",
-                    status_: 404,
-                    serverResponse: '{\n  "error": {\n    "code": 404,\n    "message": "Not Found."\n  }\n}'
+                    code: "blob/not-configured",
+                    status: 503,
+                    status_: 503,
+                    serverResponse: '{"error":"Vercel Blob storage is not configured"}'
                 }
             );
-            const failuresA = [];
-            const fallbackFieldsA = await ctx.resolveBookCoverImageFieldsForSave({
-                savedDocId: "book-new-1",
-                bookCoverChanged: true,
-                bookCoverSource: fakeBlob,
-                selectedBookCoverBase64: compactCover,
-                existingCoverImage: "",
-                baseBookDocument,
-                imageUploadFailures: failuresA,
-                uploadCoverFn: async ({ uploadFileFn }) => {
-                    await uploadFileFn(fakeBlob, "books/book-new-1/full", {});
-                },
-                uploadFileFn: async (_blob, _path, opts) => {
-                    receivedShowErrorToastFlag = opts?.showErrorToast;
-                    throw storage404Error;
-                }
-            });
-            assert.equal(receivedShowErrorToastFlag, false, "Book cover upload should suppress redundant error toast on recoverable Storage error");
-            assert.equal(fallbackFieldsA.imageUrl, compactCover, "Fallback must save compact inline cover to imageUrl");
-            assert.equal(fallbackFieldsA.coverImage, "", "Duplicate inline alias coverImage must stay empty");
-            assert.equal(fallbackFieldsA.thumbnailUrl, "", "Duplicate inline alias thumbnailUrl must stay empty");
-            assert.equal(fallbackFieldsA.imageBase64, "", "Legacy imageBase64 must stay empty");
-            assert.equal(failuresA.length, 0, "Successful compact inline fallback should not append an upload failure warning");
-            assert.ok(storageWarnPayloads.some(args => args[1]?.status === 404 && args[1]?.code === "storage/unknown"), "Diagnostic warning must log HTTP status & code");
+            await assert.rejects(
+                () => ctx.resolveBookCoverImageFieldsForSave({
+                    savedDocId: "book-new-1",
+                    bookCoverChanged: true,
+                    bookCoverSource: fakeBlob,
+                    selectedBookCoverBase64: compactCover,
+                    existingCoverImage: "",
+                    baseBookDocument,
+                    imageUploadFailures: [],
+                    uploadCoverFn: async ({ uploadFileFn }) => {
+                        await uploadFileFn(fakeBlob, "books/book-new-1/full", {});
+                    },
+                    uploadFileFn: async (_blob, _path, opts) => {
+                        receivedShowErrorToastFlag = opts?.showErrorToast;
+                        throw blobUploadError;
+                    }
+                }),
+                err => err?.code === "blob/not-configured" && err?.status === 503
+            );
+            assert.equal(receivedShowErrorToastFlag, false, "Book cover upload should suppress redundant nested error toast");
+            assert.ok(storageWarnPayloads.some(args => args[1]?.status === 503 && args[1]?.code === "blob/not-configured"), "Diagnostic warning must log HTTP status & code");
 
-            // Case B: Simulated storage/unknown before handleCoverFile compression finishes (selectedBookCoverBase64 empty)
-            const failuresB = [];
-            let compressedCalled = false;
-            let fittedCalled = false;
-            const fallbackFieldsB = await ctx.resolveBookCoverImageFieldsForSave({
-                savedDocId: "book-new-2",
-                bookCoverChanged: true,
-                bookCoverSource: fakeBlob,
-                selectedBookCoverBase64: "",
-                existingCoverImage: "",
-                baseBookDocument,
-                imageUploadFailures: failuresB,
-                uploadCoverFn: async () => { throw storage404Error; },
-                compressImageFn: async () => {
-                    compressedCalled = true;
-                    return compactCover;
-                },
-                fitInlineImageFn: async (val) => {
-                    fittedCalled = true;
-                    return val;
-                }
-            });
-            assert.equal(compressedCalled, true, "Fallback should compress cover Blob when pre-compressed base64 is not ready");
-            assert.equal(fittedCalled, true, "Fallback should clamp inline data URI size before saving");
-            assert.equal(fallbackFieldsB.imageUrl, compactCover);
-            assert.equal(failuresB.length, 0);
-
-            // Case C: Auth error must propagate untouched
+            // Case B: Auth error must propagate untouched
             await assert.rejects(
                 () => ctx.resolveBookCoverImageFieldsForSave({
                     savedDocId: "book-auth-test",
@@ -232,20 +203,40 @@ function runTests() {
                 err => err?.code === "admin/not-authenticated"
             );
 
-            // Case D: Storage success must preserve HTTPS Storage fields
+            // Case C: Vercel Blob success must persist HTTPS Blob URLs across all public fields and clear base64 aliases
+            const blobFullUrl = "https://store-pkmir.public.blob.vercel-storage.com/books/book-https-1/full-abc123.jpg";
+            const blobThumbUrl = "https://store-pkmir.public.blob.vercel-storage.com/books/book-https-1/thumb-xyz789.jpg";
             const successFields = await ctx.resolveBookCoverImageFieldsForSave({
                 savedDocId: "book-https-1",
                 bookCoverChanged: true,
                 bookCoverSource: fakeBlob,
                 selectedBookCoverBase64: compactCover,
                 uploadCoverFn: async () => ({
-                    fullUrl: "https://firebasestorage.googleapis.com/v0/b/nuqtha-c0900.firebasestorage.app/o/books%2Fbook-https-1%2Ffull.jpg",
-                    thumbUrl: "https://firebasestorage.googleapis.com/v0/b/nuqtha-c0900.firebasestorage.app/o/books%2Fbook-https-1%2Fthumb.jpg"
+                    fullUrl: blobFullUrl,
+                    thumbUrl: blobThumbUrl
                 })
             });
-            assert.equal(successFields.imageUrl, "https://firebasestorage.googleapis.com/v0/b/nuqtha-c0900.firebasestorage.app/o/books%2Fbook-https-1%2Ffull.jpg");
-            assert.equal(successFields.thumbnailUrl, "https://firebasestorage.googleapis.com/v0/b/nuqtha-c0900.firebasestorage.app/o/books%2Fbook-https-1%2Fthumb.jpg");
-            console.log("  [OK] 6. Book cover save handles storage/unknown cleanly via compact Firestore fallback without breaking auth or HTTPS Storage uploads.");
+            assert.equal(successFields.imageUrl, blobFullUrl);
+            assert.equal(successFields.coverUrl, blobFullUrl);
+            assert.equal(successFields.coverImage, blobFullUrl);
+            assert.equal(successFields.thumbUrl, blobThumbUrl);
+            assert.equal(successFields.thumbnailUrl, blobThumbUrl);
+            assert.equal(successFields.ogImage, blobThumbUrl);
+            assert.equal(successFields.imageBase64, "");
+            assert.equal(successFields.coverBase64, "");
+
+            // Case D: Untouched existing book cover preserves existing URL without re-uploading
+            const untouchedFields = await ctx.resolveBookCoverImageFieldsForSave({
+                savedDocId: "book-existing-1",
+                bookCoverChanged: false,
+                bookCoverSource: "",
+                selectedBookCoverBase64: "",
+                existingCoverImage: blobFullUrl,
+                baseBookDocument
+            });
+            assert.equal(untouchedFields.imageUrl, blobFullUrl);
+            assert.equal(untouchedFields.ogImage, blobFullUrl);
+            console.log("  [OK] 6. Book cover save persists Vercel Blob HTTPS URLs and propagates upload/auth errors cleanly without base64 fallback.");
         }
 
         console.log("==================================================");

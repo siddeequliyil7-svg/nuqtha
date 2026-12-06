@@ -29,6 +29,13 @@ const ALLOWED_INLINE_MIMES = new Set([
     "image/avif"
 ]);
 
+function isAllowedImageRedirectHost(hostname = "") {
+    const lower = String(hostname || "").trim().toLowerCase();
+    return ALLOWED_REDIRECT_HOSTS.has(lower) ||
+        lower.endsWith(".public.blob.vercel-storage.com") ||
+        lower.endsWith(".blob.vercel-storage.com");
+}
+
 function validateRedirectUrl(rawUrl) {
     if (!rawUrl || typeof rawUrl !== "string") return "";
     const trimmed = rawUrl.trim();
@@ -39,7 +46,7 @@ function validateRedirectUrl(rawUrl) {
             : new URL(trimmed);
         if (parsed.protocol !== "https:") return "";
         if (parsed.username || parsed.password) return "";
-        if (!ALLOWED_REDIRECT_HOSTS.has(parsed.hostname.toLowerCase())) return "";
+        if (!isAllowedImageRedirectHost(parsed.hostname)) return "";
         return parsed.href;
     } catch (_) {
         return "";

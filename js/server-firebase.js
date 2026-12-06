@@ -14,6 +14,7 @@ import { FALLBACK_BOOKS } from "../fallback-data.js";
 const ENV_PLACEHOLDER_PATTERNS = [
     /^my_razorpay_/i,
     /^my_gemini_/i,
+    /^my_vercel_blob_/i,
     /^my_app_url$/i,
     /^your_/i,
     /^replace_/i,

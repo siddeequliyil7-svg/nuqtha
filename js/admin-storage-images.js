@@ -7,6 +7,10 @@ export const THUMB_IMAGE_MAX_DIM = 480;
 export const THUMB_IMAGE_QUALITY = 0.7;
 export const AUTHOR_IMAGE_MAX_DIM = 480;
 export const AUTHOR_IMAGE_QUALITY = 0.8;
+export const VERCEL_BLOB_MAX_IMAGE_BYTES = 4 * 1024 * 1024;
+export const VERCEL_BLOB_SAFE_JPEG_BYTES = 3500 * 1024;
+export const VERCEL_BLOB_ALLOWED_IMAGE_TYPES = ["image/jpeg", "image/png", "image/webp", "image/gif"];
+export const VERCEL_BLOB_UPLOAD_ENDPOINT = "/api/upload-image";
 export const STORAGE_CACHE_CONTROL = "public, max-age=31536000, immutable";
 
 export const LEGACY_IMAGE_CLEAR_FIELDS = {
@@ -23,6 +27,13 @@ export const ALL_ADMIN_IMAGE_KEYS = [
     "thumbnailUrl", "thumbnail", "thumbUrl", "thumb", "ogImage",
     "imageBase64", "coverBase64", "base64"
 ];
+
+export function normalizeUploadedMimeType(mime = "") {
+    const base = String(mime || "").split(";")[0].trim().toLowerCase();
+    if (!base) return "";
+    if (base === "image/jpg" || base === "image/pjpeg") return "image/jpeg";
+    return base;
+}
 
 export function isRemoteHttpsImageUrl(value) {
     const clean = sanitizeImageUrl(value);
@@ -43,7 +54,7 @@ export function dataUrlToBlob(dataUrl) {
         throw new Error("Malformed base64 data URI.");
     }
     const header = trimmed.slice(5, commaIdx);
-    const mimeType = header.split(";")[0] || "image/jpeg";
+    const mimeType = normalizeUploadedMimeType(header.split(";")[0] || "image/jpeg") || "image/jpeg";
     const base64Data = trimmed.slice(commaIdx + 1).replace(/\s+/g, "");
     const binary = atob(base64Data);
     const len = binary.length;
@@ -116,7 +127,12 @@ function canvasToJpegBlob(canvas, quality) {
     });
 }
 
-export async function resizeImageToJpegBlob(source, maxDimension = FULL_IMAGE_MAX_DIM, quality = FULL_IMAGE_QUALITY) {
+export async function resizeImageToJpegBlob(
+    source,
+    maxDimension = FULL_IMAGE_MAX_DIM,
+    quality = FULL_IMAGE_QUALITY,
+    maxBytes = VERCEL_BLOB_SAFE_JPEG_BYTES
+) {
     const img = await loadImageElement(source);
     const width = img.naturalWidth || maxDimension;
     const height = img.naturalHeight || maxDimension;
@@ -135,7 +151,17 @@ export async function resizeImageToJpegBlob(source, maxDimension = FULL_IMAGE_MA
     ctx.fillRect(0, 0, targetWidth, targetHeight);
     ctx.drawImage(img, 0, 0, targetWidth, targetHeight);
 
-    return canvasToJpegBlob(canvas, quality);
+    let blob = await canvasToJpegBlob(canvas, quality);
+    if (Number.isFinite(maxBytes) && maxBytes > 0 && blob.size > maxBytes) {
+        const qualitySteps = [0.72, 0.62, 0.52, 0.42];
+        for (const nextQuality of qualitySteps) {
+            if (nextQuality >= quality) continue;
+            const candidate = await canvasToJpegBlob(canvas, nextQuality);
+            blob = candidate;
+            if (blob.size <= maxBytes) break;
+        }
+    }
+    return blob;
 }
 
 export async function prepareFullAndThumbJpegBlobs(coverSource, thumbSource = null, options = {}) {
@@ -154,6 +180,153 @@ export async function prepareFullAndThumbJpegBlobs(coverSource, thumbSource = nu
         fullBytes: fullBlob.size,
         thumbBytes: thumbBlob.size
     };
+}
+
+function createBlobUploadError(message, code, status = null, serverResponse = null) {
+    const err = new Error(message);
+    err.code = code;
+    if (status !== null && status !== undefined) {
+        err.status = status;
+        err.status_ = status;
+    }
+    if (serverResponse !== null && serverResponse !== undefined) {
+        err.serverResponse = serverResponse;
+    }
+    return err;
+}
+
+function mapHttpStatusToUploadCode(status) {
+    if (status === 401) return "admin/not-authenticated";
+    if (status === 403) return "admin/permission-denied";
+    if (status === 413) return "blob/payload-too-large";
+    if (status === 415) return "blob/unsupported-type";
+    if (status === 404) return "blob/endpoint-not-found";
+    if (status === 503) return "blob/not-configured";
+    return "blob/upload-failed";
+}
+
+export async function uploadImageViaServerApi({
+    file,
+    path,
+    idToken,
+    endpoint = VERCEL_BLOB_UPLOAD_ENDPOINT,
+    timeoutMs = 22000,
+    maxBytes = VERCEL_BLOB_MAX_IMAGE_BYTES,
+    allowedTypes = VERCEL_BLOB_ALLOWED_IMAGE_TYPES,
+    contentType = "",
+    onProgress,
+    fetchFn = fetch
+} = {}) {
+    const cleanToken = String(idToken || "").trim();
+    if (!cleanToken) {
+        throw createBlobUploadError(
+            "Please sign in as an approved admin before uploading images.",
+            "admin/not-authenticated",
+            401
+        );
+    }
+
+    const cleanPath = String(path || "").trim().replace(/^\/+|\/+$/g, "");
+    if (!cleanPath || cleanPath.includes("..")) {
+        throw createBlobUploadError("A valid upload path is required.", "blob/invalid-path", 400);
+    }
+
+    if (!file || typeof file.size !== "number" || file.size <= 0) {
+        throw createBlobUploadError("Choose a valid non-empty image file before uploading.", "blob/invalid-file", 400);
+    }
+
+    const effectiveMaxBytes = Number.isFinite(Number(maxBytes)) && Number(maxBytes) > 0
+        ? Math.min(Number(maxBytes), VERCEL_BLOB_MAX_IMAGE_BYTES)
+        : VERCEL_BLOB_MAX_IMAGE_BYTES;
+    if (file.size > effectiveMaxBytes) {
+        throw createBlobUploadError(
+            "Image exceeds the 4 MB serverless upload limit. Please use a smaller image.",
+            "blob/payload-too-large",
+            413
+        );
+    }
+
+    const mime = normalizeUploadedMimeType(contentType || file.type || "image/jpeg") || "image/jpeg";
+    const allowedSet = new Set(
+        (Array.isArray(allowedTypes) && allowedTypes.length > 0 ? allowedTypes : VERCEL_BLOB_ALLOWED_IMAGE_TYPES)
+            .map(normalizeUploadedMimeType)
+            .filter(Boolean)
+    );
+    if (!allowedSet.has(mime)) {
+        throw createBlobUploadError(
+            `Unsupported image type: ${mime || "unknown"}. Allowed types: JPEG, PNG, WebP, GIF.`,
+            "blob/unsupported-type",
+            415
+        );
+    }
+
+    const requestUrl = `${endpoint}?path=${encodeURIComponent(cleanPath)}&contentType=${encodeURIComponent(mime)}`;
+    if (typeof onProgress === "function") {
+        onProgress({ percent: 20, message: "Uploading image..." });
+    }
+
+    const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
+    const requestedTimeout = Number(timeoutMs);
+    const effectiveTimeout = Number.isFinite(requestedTimeout) && requestedTimeout > 0 ? requestedTimeout : 22000;
+    const timer = controller ? setTimeout(() => controller.abort(), effectiveTimeout) : null;
+
+    try {
+        const response = await fetchFn(requestUrl, {
+            method: "POST",
+            headers: {
+                Authorization: `Bearer ${cleanToken}`,
+                "Content-Type": mime
+            },
+            body: file,
+            signal: controller ? controller.signal : undefined
+        });
+
+        const rawText = await response.text();
+        let parsed = null;
+        if (rawText) {
+            try {
+                parsed = JSON.parse(rawText);
+            } catch (_) {
+                parsed = null;
+            }
+        }
+
+        if (!response.ok) {
+            const errMessage = parsed?.error || parsed?.message || `Image upload failed (HTTP ${response.status}).`;
+            throw createBlobUploadError(
+                errMessage,
+                mapHttpStatusToUploadCode(response.status),
+                response.status,
+                rawText || null
+            );
+        }
+
+        const publicUrl = String(parsed?.url || "").trim();
+        if (!/^https:\/\//i.test(publicUrl)) {
+            throw createBlobUploadError(
+                "Upload endpoint did not return a valid public HTTPS image URL.",
+                "blob/invalid-response",
+                502,
+                rawText || null
+            );
+        }
+
+        if (typeof onProgress === "function") {
+            onProgress({ percent: 100, message: "Upload complete." });
+        }
+        return publicUrl;
+    } catch (error) {
+        if (error?.name === "AbortError") {
+            throw createBlobUploadError(
+                `Image upload timed out after ${Math.round(effectiveTimeout / 1000)} seconds.`,
+                "blob/upload-timeout",
+                408
+            );
+        }
+        throw error;
+    } finally {
+        if (timer) clearTimeout(timer);
+    }
 }
 
 export function buildStorageImageFields(fullUrl, thumbUrl = fullUrl) {
@@ -191,19 +364,19 @@ export async function uploadCoverAndThumbToStorage({
     timeoutMs = 22000
 } = {}) {
     if (typeof uploadFileFn !== "function") {
-        throw new Error("uploadFileFn is required for Firebase Storage uploads.");
+        throw new Error("uploadFileFn is required for image uploads.");
     }
     const prefix = String(folderPrefix || "").replace(/^\/+|\/+$/g, "");
     if (!prefix) {
-        throw new Error("A valid Storage folder prefix is required.");
+        throw new Error("A valid upload folder prefix is required.");
     }
 
     const uploadOptions = {
-        maxBytes: 12 * 1024 * 1024,
+        maxBytes: VERCEL_BLOB_MAX_IMAGE_BYTES,
         timeoutMs,
         contentType: "image/jpeg",
         cacheControl: STORAGE_CACHE_CONTROL,
-        allowedTypes: ["image/jpeg", "image/png", "image/webp", "image/gif", "image/avif"]
+        allowedTypes: VERCEL_BLOB_ALLOWED_IMAGE_TYPES
     };
 
     const existingSafeFull = isRemoteHttpsImageUrl(existingFullUrl) ? sanitizeImageUrl(existingFullUrl) : "";
@@ -221,12 +394,12 @@ export async function uploadCoverAndThumbToStorage({
 
         resolvedFullUrl = await uploadFileFn(fullBlob, `${prefix}/full`, uploadOptions);
         if (!/^https?:\/\//i.test(String(resolvedFullUrl || ""))) {
-            throw new Error("Firebase Storage did not return an HTTPS URL for the full cover image.");
+            throw new Error("Image upload service did not return an HTTPS URL for the full cover image.");
         }
 
         resolvedThumbUrl = await uploadFileFn(thumbBlob, `${prefix}/thumb`, uploadOptions);
         if (!/^https?:\/\//i.test(String(resolvedThumbUrl || ""))) {
-            throw new Error("Firebase Storage did not return an HTTPS URL for the thumbnail image.");
+            throw new Error("Image upload service did not return an HTTPS URL for the thumbnail image.");
         }
         return { fullUrl: resolvedFullUrl, thumbUrl: resolvedThumbUrl };
     }
@@ -238,7 +411,7 @@ export async function uploadCoverAndThumbToStorage({
         const thumbBlob = await resizeImageToJpegBlob(thumbSource, THUMB_IMAGE_MAX_DIM, THUMB_IMAGE_QUALITY);
         resolvedThumbUrl = await uploadFileFn(thumbBlob, `${prefix}/thumb`, uploadOptions);
         if (!/^https?:\/\//i.test(String(resolvedThumbUrl || ""))) {
-            throw new Error("Firebase Storage did not return an HTTPS URL for the thumbnail image.");
+            throw new Error("Image upload service did not return an HTTPS URL for the thumbnail image.");
         }
     } else {
         const cleanThumbUrl = isPlaceholderImageUrl(thumbSource) ? "" : sanitizeImageUrl(thumbSource);
@@ -318,14 +491,14 @@ export async function uploadInlineContentImagesToStorage({
     }
     const prefix = String(folderPrefix || "").replace(/^\/+|\/+$/g, "");
     if (!prefix) {
-        throw new Error("A valid Storage folder prefix is required for inline image uploads.");
+        throw new Error("A valid upload folder prefix is required for inline image uploads.");
     }
 
     const uploadOptions = {
-        maxBytes: 12 * 1024 * 1024,
+        maxBytes: VERCEL_BLOB_MAX_IMAGE_BYTES,
         timeoutMs,
         cacheControl: STORAGE_CACHE_CONTROL,
-        allowedTypes: ["image/jpeg", "image/png", "image/webp", "image/gif", "image/avif"]
+        allowedTypes: VERCEL_BLOB_ALLOWED_IMAGE_TYPES
     };
 
     const uniqueDataUris = Array.from(new Set(matches));
@@ -334,13 +507,18 @@ export async function uploadInlineContentImagesToStorage({
 
     for (let index = 0; index < uniqueDataUris.length; index += 1) {
         const dataUri = uniqueDataUris[index];
-        const blob = dataUrlToBlob(dataUri);
+        let blob = dataUrlToBlob(dataUri);
+        let contentType = normalizeUploadedMimeType(blob.type || "image/jpeg") || "image/jpeg";
+        if ((!VERCEL_BLOB_ALLOWED_IMAGE_TYPES.includes(contentType) || blob.size > VERCEL_BLOB_SAFE_JPEG_BYTES) && typeof Image !== "undefined") {
+            blob = await resizeImageToJpegBlob(blob, FULL_IMAGE_MAX_DIM, FULL_IMAGE_QUALITY, VERCEL_BLOB_SAFE_JPEG_BYTES);
+            contentType = "image/jpeg";
+        }
         const uploadUrl = await uploadFileFn(blob, `${prefix}/inline-${index + 1}`, {
             ...uploadOptions,
-            contentType: blob.type || "image/jpeg"
+            contentType
         });
         if (!/^https?:\/\//i.test(String(uploadUrl || ""))) {
-            throw new Error("Firebase Storage did not return an HTTPS URL for inline content image.");
+            throw new Error("Image upload service did not return an HTTPS URL for inline content image.");
         }
         replacementMap.set(dataUri, uploadUrl);
         uploadedUrls.push(uploadUrl);
