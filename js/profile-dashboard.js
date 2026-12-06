@@ -8,7 +8,8 @@ import {
     getCachedAuthUser,
     updateUserProfile,
     signOutUser,
-    initAuthStateListener
+    initAuthStateListener,
+    ensureAuthInitialized
 } from "./auth-system.js";
 import { openAuthModal, updateHeaderUserUI } from "./auth-ui.js";
 
@@ -690,6 +691,7 @@ function clearProfileStatus() {
  * Opens the User Profile Dashboard
  */
 export function openProfileDashboard() {
+    ensureAuthInitialized().catch(() => {});
     ensureProfileDashboardDOM();
 
     const user = getCachedAuthUser();

@@ -64,6 +64,12 @@ void syncReadingBg();
 const CACHE_KEY = 'nuqtha_cached_articles_v16';
 let appDataPromise;
 let lastRenderedFeedSignature = "";
+let bannerAutoPlayTimer = null;
+export const DEFAULT_FRONT_MORE_MENU = [
+    { id: "menu-authors", label: "AUTHORS (എഴുത്തുകാർ)", url: "author.html?id=സയ്യിദ്-സൽമാൻ-അദനി-കരിപ്പൂർ", icon: "✍️", order: 1, targetBlank: false, isActive: true },
+    { id: "menu-contact", label: "ABOUT & CONTACT", url: "contact.html", icon: "📬", order: 2, targetBlank: false, isActive: true },
+    { id: "menu-admin", label: "ADMIN PORTAL", url: "admin.html", icon: "⚙️", order: 3, targetBlank: false, isActive: true }
+];
 const SYNTHETIC_FALLBACK_APP_IDS = new Set([
     "history-article-2",
     "islamic-scholar-1", "islamic-scholar-2", "islamic-scholar-3", "islamic-scholar-4",
@@ -640,12 +646,6 @@ function setupBooksNavLink() {
         document.getElementById("more-categories-dropdown")?.classList.add("hidden");
     });
 }
-
-export const DEFAULT_FRONT_MORE_MENU = [
-    { id: "menu-authors", label: "AUTHORS (എഴുത്തുകാർ)", url: "author.html?id=സയ്യിദ്-സൽമാൻ-അദനി-കരിപ്പൂർ", icon: "✍️", order: 1, targetBlank: false, isActive: true },
-    { id: "menu-contact", label: "ABOUT & CONTACT", url: "contact.html", icon: "📬", order: 2, targetBlank: false, isActive: true },
-    { id: "menu-admin", label: "ADMIN PORTAL", url: "admin.html", icon: "⚙️", order: 3, targetBlank: false, isActive: true }
-];
 
 function renderDynamicMoreMenu(items) {
     const dropdown = document.getElementById("more-categories-dropdown");
@@ -3025,7 +3025,6 @@ function buildCarouselCard(art, index = 0) {
 }
 
 /* ═══════════ Auto-Play Banner Setup (called after renderFeed) ═══════════ */
-let bannerAutoPlayTimer = null;
 
 function setupBannerCarousel() {
     const banner = document.getElementById('banner-carousel');

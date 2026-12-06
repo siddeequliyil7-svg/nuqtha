@@ -5,6 +5,7 @@
 
 import {
     initAuthStateListener,
+    ensureAuthInitialized,
     signInWithGoogle,
     sendPhoneOtp,
     verifyPhoneOtp,
@@ -20,6 +21,7 @@ import {
 } from "./profile-dashboard.js";
 
 export {
+    ensureAuthInitialized,
     ensureProfileDashboardDOM,
     openProfileDashboard,
     closeProfileDashboard
@@ -143,6 +145,7 @@ export function ensureAuthModalDOM() {
  * Opens the auth modal
  */
 export function openAuthModal(defaultTab = "google") {
+    ensureAuthInitialized().catch(() => {});
     ensureAuthModalDOM();
     const modal = document.getElementById("nuqtha-auth-modal");
     const card = document.getElementById("nuqtha-auth-modal-card");
@@ -412,6 +415,11 @@ export function initHeaderAuthUI(options = {}) {
     ensureAuthModalDOM();
     ensureProfileDashboardDOM();
 
+    // Render cached state synchronously to prevent any header flicker (0ms)
+    try {
+        updateHeaderUserUI(getCachedAuthUser());
+    } catch (_) {}
+
     const signinBtn = document.getElementById("header-signin-btn");
     const userBtn = document.getElementById("header-user-btn");
     const userDropdown = document.getElementById("header-user-dropdown");
@@ -421,11 +429,15 @@ export function initHeaderAuthUI(options = {}) {
     const dropdownHeaderBlock = document.getElementById("dropdown-user-header-block");
 
     if (signinBtn) {
-        signinBtn.addEventListener("click", () => openAuthModal("google"));
+        signinBtn.addEventListener("click", () => {
+            ensureAuthInitialized().catch(() => {});
+            openAuthModal("google");
+        });
     }
 
     if (userBtn && userDropdown) {
         userBtn.addEventListener("click", (e) => {
+            ensureAuthInitialized().catch(() => {});
             e.stopPropagation();
             const isHidden = userDropdown.classList.contains("hidden");
             userDropdown.classList.toggle("hidden", !isHidden);
@@ -442,6 +454,7 @@ export function initHeaderAuthUI(options = {}) {
 
     if (profileBtn) {
         profileBtn.addEventListener("click", () => {
+            ensureAuthInitialized().catch(() => {});
             if (userDropdown) userDropdown.classList.add("hidden");
             openProfileDashboard();
         });
@@ -449,6 +462,7 @@ export function initHeaderAuthUI(options = {}) {
 
     if (dropdownHeaderBlock) {
         dropdownHeaderBlock.addEventListener("click", () => {
+            ensureAuthInitialized().catch(() => {});
             if (userDropdown) userDropdown.classList.add("hidden");
             openProfileDashboard();
         });

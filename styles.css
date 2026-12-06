@@ -1625,30 +1625,51 @@ body.dark-mode .text-marker {
     display: flex;
     justify-content: center;
     align-items: center;
-    gap: 6px;
+    gap: 4px;
     margin-top: 13px;
-    min-height: 10px;
+    min-height: 24px;
 }
 
 .carousel-dot {
+    position: relative;
+    width: 24px;
+    height: 24px;
+    min-width: 24px;
+    min-height: 24px;
+    border-radius: 9999px;
+    background: transparent;
+    border: none;
+    padding: 0;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    transition: transform 0.2s ease;
+}
+
+.carousel-dot::before {
+    content: '';
+    display: block;
     width: 6px;
     height: 6px;
     border-radius: 9999px;
     background: rgba(180, 83, 44, 0.22);
-    border: none;
-    padding: 0;
-    cursor: pointer;
     transition: all 0.28s cubic-bezier(0.16, 1, 0.3, 1);
-    flex-shrink: 0;
 }
 
 .carousel-dot.active {
+    width: 28px;
+    min-width: 28px;
+}
+
+.carousel-dot.active::before {
     width: 20px;
     background: var(--terracotta);
     border-radius: 3px;
 }
 
-.carousel-dot:hover:not(.active) {
+.carousel-dot:hover:not(.active)::before {
     background: rgba(180, 83, 44, 0.5);
     transform: scale(1.2);
 }
@@ -1699,10 +1720,14 @@ body.dark-mode .carousel-card-meta {
 }
 
 body.dark-mode .carousel-dot {
-    background: rgba(255, 255, 255, 0.18);
+    background: transparent;
 }
 
-body.dark-mode .carousel-dot.active {
+body.dark-mode .carousel-dot::before {
+    background: rgba(255, 255, 255, 0.22);
+}
+
+body.dark-mode .carousel-dot.active::before {
     background: #e2e8f0;
 }
 
@@ -2118,34 +2143,55 @@ body.dark-mode .playlist-item-title {
 /* ── Dot Indicators ── */
 .banner-dots {
     position: absolute;
-    bottom: 12px;
+    bottom: 8px;
     left: 50%;
     transform: translateX(-50%);
     z-index: 15;
     display: flex;
     align-items: center;
-    gap: 6px;
+    gap: 4px;
 }
 
 .banner-dot {
+    position: relative;
+    width: 24px;
+    height: 24px;
+    min-width: 24px;
+    min-height: 24px;
+    border-radius: 999px;
+    background: transparent;
+    border: none;
+    padding: 0;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    transition: transform 0.2s ease;
+}
+
+.banner-dot::before {
+    content: '';
+    display: block;
     width: 6px;
     height: 6px;
     border-radius: 999px;
     background: rgba(255, 255, 255, 0.38);
-    border: none;
-    padding: 0;
-    cursor: pointer;
     transition: all 0.28s cubic-bezier(0.16, 1, 0.3, 1);
-    flex-shrink: 0;
 }
 
 .banner-dot--active {
+    width: 28px;
+    min-width: 28px;
+}
+
+.banner-dot--active::before {
     width: 22px;
     background: #ffffff;
     border-radius: 3px;
 }
 
-.banner-dot:hover:not(.banner-dot--active) {
+.banner-dot:hover:not(.banner-dot--active)::before {
     background: rgba(255, 255, 255, 0.65);
     transform: scale(1.2);
 }

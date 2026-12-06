@@ -14,6 +14,7 @@ import {
     checkIsAdminUser,
     signInWithGoogle,
     loadFirebaseAuth,
+    ensureAuthInitialized,
     validateDeviceSession
 } from "./auth-system.js";
 import { openAuthModal } from "./auth-ui.js";
@@ -612,6 +613,7 @@ export async function triggerRazorpayPayment({ book, user, onSuccess, onFailure 
  */
 export function showPaywallModal({ book, onUnlocked }) {
     if (!book) return;
+    ensureAuthInitialized().catch(() => {});
 
     // 1. Admin Paywall Bypass: Immediately unlock without showing modal
     const activeUser = getCachedAuthUser();
@@ -1028,12 +1030,14 @@ export function renderAndroidAppBanner(container) {
         return;
     }
 
+    if (document.getElementById("nuqtha-android-free-banner")) return;
+
     // Check if dismissed previously
     if (sessionStorage.getItem("nuqtha_android_prompt_dismissed") === "true") return;
 
     const banner = document.createElement("div");
     banner.id = "nuqtha-android-free-banner";
-    banner.className = "my-4 p-3.5 sm:p-4 rounded-2xl bg-emerald-50/90 dark:bg-emerald-950/20 border border-emerald-200 dark:border-emerald-800/40 flex items-center justify-between gap-3 text-xs";
+    banner.className = "fixed bottom-5 left-4 right-4 sm:left-auto sm:right-6 sm:max-w-md z-50 p-3.5 sm:p-4 rounded-2xl bg-white/95 dark:bg-[#121622]/95 backdrop-blur-md border border-emerald-300 dark:border-emerald-700/60 shadow-2xl flex items-center justify-between gap-3 text-xs";
     banner.innerHTML = `
         <div class="flex items-center gap-2.5 min-w-0">
             <span class="text-xl flex-shrink-0">📲</span>
@@ -1050,7 +1054,7 @@ export function renderAndroidAppBanner(container) {
             <button type="button" id="nuqtha-banner-install-btn" class="px-3.5 py-1.5 rounded-full bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs font-english transition shadow-xs cursor-pointer">
                 Install
             </button>
-            <button type="button" id="nuqtha-banner-dismiss-btn" class="text-slate-400 hover:text-slate-600 text-xs px-1 cursor-pointer">
+            <button type="button" id="nuqtha-banner-dismiss-btn" class="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 text-xs px-1 cursor-pointer">
                 ✕
             </button>
         </div>
@@ -1072,5 +1076,5 @@ export function renderAndroidAppBanner(container) {
         try { sessionStorage.setItem("nuqtha_android_prompt_dismissed", "true"); } catch (_) {}
     });
 
-    container.prepend(banner);
+    document.body.appendChild(banner);
 }

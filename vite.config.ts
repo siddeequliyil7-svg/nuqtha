@@ -42,6 +42,19 @@ export default defineConfig(() => {
           author: path.resolve(__dirname, 'author.html'),
           contact: path.resolve(__dirname, 'contact.html'),
         },
+        output: {
+          manualChunks(id) {
+            if (id.includes('node_modules/firebase') || id.includes('firebase-config')) {
+              return 'firebase-vendor';
+            }
+            if (id.includes('js/auth-') || id.includes('js/profile-dashboard')) {
+              return 'auth-vendor';
+            }
+            if (id.includes('js/paywall-') || id.includes('src/install')) {
+              return 'paywall-vendor';
+            }
+          }
+        }
       },
     },
   };

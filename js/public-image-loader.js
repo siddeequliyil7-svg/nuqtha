@@ -1470,7 +1470,7 @@ export function scanImages(node) {
     node.querySelectorAll("img[data-nuqtha-cover], img[data-nuqtha-image-doc]").forEach(observeImage);
 }
 
-export function waitForContainerImages(container, maxWaitMs = 1500, limit = 8) {
+export function waitForContainerImages(container, maxWaitMs = 1400, limit = 6) {
     if (!container || maxWaitMs <= 0) return Promise.resolve();
     const candidates = Array.from(container.querySelectorAll("img"))
         .filter(img => {
@@ -1485,19 +1485,24 @@ export function waitForContainerImages(container, maxWaitMs = 1500, limit = 8) {
         .slice(0, limit);
     if (candidates.length === 0) return Promise.resolve();
     return Promise.race([
-        Promise.all(candidates.map(img => new Promise(resolve => {
-            if (img.getAttribute("src") && img.complete) {
-                resolve();
-                return;
+        Promise.all(candidates.map(img => {
+            if (img.getAttribute("src") && img.complete && img.naturalWidth > 0) {
+                return typeof img.decode === "function" ? img.decode().catch(() => {}) : Promise.resolve();
             }
-            const done = () => {
-                img.removeEventListener("load", done);
-                img.removeEventListener("error", done);
-                resolve();
-            };
-            img.addEventListener("load", done, { once: true });
-            img.addEventListener("error", done, { once: true });
-        }))),
+            return new Promise(resolve => {
+                const done = () => {
+                    img.removeEventListener("load", done);
+                    img.removeEventListener("error", done);
+                    if (typeof img.decode === "function") {
+                        img.decode().catch(() => {}).finally(resolve);
+                    } else {
+                        resolve();
+                    }
+                };
+                img.addEventListener("load", done, { once: true });
+                img.addEventListener("error", done, { once: true });
+            });
+        })),
         new Promise(resolve => setTimeout(resolve, maxWaitMs))
     ]);
 }

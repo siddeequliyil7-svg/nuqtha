@@ -521,6 +521,18 @@ export async function validateDeviceSession(uid, preloadedProfile = null) {
 function ensureRealtimeSessionWatcher(uid) {
     const cleanUid = String(uid || "").trim();
     if (!cleanUid || activeSessionWatchUid === cleanUid) return;
+
+    // Do NOT open Firestore realtime listener (Listen/channel) on the home page!
+    // Home page uses one-time session validation to prevent long-polling socket timeouts (ERR_TIMED_OUT).
+    if (typeof window !== "undefined") {
+        const path = window.location.pathname || "";
+        const isHomePage = path === "/" || path === "" || path.endsWith("/index.html") || document.body?.classList.contains("home-page");
+        if (isHomePage) {
+            validateDeviceSession(cleanUid).catch(() => {});
+            return;
+        }
+    }
+
     stopSessionWatch();
     activeSessionWatchUid = cleanUid;
     try {
@@ -544,33 +556,34 @@ function ensureRealtimeSessionWatcher(uid) {
     }
 }
 
-/**
- * Sets up the Firebase Auth state change listener
- */
-export function initAuthStateListener(onUserChange) {
-    // Dispatch cached state immediately to eliminate UI flicker
-    const cached = getCachedAuthUser();
-    if (onUserChange) onUserChange(cached);
+const authStateSubscribers = new Set();
+let authInitPromise = null;
 
-    loadFirebaseAuth().then(({ auth, onAuthStateChanged }) => {
+/**
+ * Lazily loads Firebase Auth and registers the authoritative onAuthStateChanged listener
+ */
+export function ensureAuthInitialized() {
+    if (authInitPromise) return authInitPromise;
+
+    authInitPromise = loadFirebaseAuth().then(({ auth, onAuthStateChanged }) => {
         onAuthStateChanged(auth, async (firebaseUser) => {
             if (firebaseUser) {
                 const baseProfile = mapFirebaseUser(firebaseUser);
                 const latestCached = getCachedAuthUser();
                 let profile = mergeStoredProfileFields(baseProfile, latestCached);
                 safeSaveAuthUser(profile);
-                if (onUserChange) onUserChange(profile);
+                authStateSubscribers.forEach(cb => { try { cb(profile); } catch (_) {} });
 
                 const firestoreProfile = await fetchUserProfileFromFirestore(firebaseUser.uid);
                 if (firestoreProfile) {
                     const sessionCheck = await validateDeviceSession(firebaseUser.uid, firestoreProfile);
                     if (!sessionCheck.valid) {
-                        if (onUserChange) onUserChange(null);
+                        authStateSubscribers.forEach(cb => { try { cb(null); } catch (_) {} });
                         return;
                     }
                     profile = mergeStoredProfileFields(profile, firestoreProfile, { preferSource: true });
                     safeSaveAuthUser(profile);
-                    if (onUserChange) onUserChange(profile);
+                    authStateSubscribers.forEach(cb => { try { cb(profile); } catch (_) {} });
                 } else {
                     await claimActiveDeviceSession(profile, { rotate: false });
                 }
@@ -580,12 +593,50 @@ export function initAuthStateListener(onUserChange) {
             } else {
                 stopSessionWatch();
                 safeSaveAuthUser(null);
-                if (onUserChange) onUserChange(null);
+                authStateSubscribers.forEach(cb => { try { cb(null); } catch (_) {} });
             }
         });
+        return auth;
     }).catch(err => {
         console.warn("[Auth] Failed to initialize auth state listener:", err);
+        authInitPromise = null;
+        throw err;
     });
+
+    return authInitPromise;
+}
+
+/**
+ * Sets up the Firebase Auth state change listener.
+ * Synchronously dispatches cached profile (0ms) and defers SDK init until load + idle or explicit user interaction.
+ */
+export function initAuthStateListener(onUserChange) {
+    // Dispatch cached state immediately to eliminate UI flicker
+    const cached = getCachedAuthUser();
+    if (typeof onUserChange === "function") {
+        authStateSubscribers.add(onUserChange);
+        onUserChange(cached);
+    }
+
+    if (typeof window !== "undefined") {
+        const scheduleIdleAuth = () => {
+            if (typeof window.requestIdleCallback === "function") {
+                window.requestIdleCallback(() => {
+                    ensureAuthInitialized().catch(() => {});
+                }, { timeout: 4000 });
+            } else {
+                setTimeout(() => {
+                    ensureAuthInitialized().catch(() => {});
+                }, 2500);
+            }
+        };
+
+        if (document.readyState === "complete") {
+            scheduleIdleAuth();
+        } else {
+            window.addEventListener("load", scheduleIdleAuth, { once: true });
+        }
+    }
 }
 
 /**
