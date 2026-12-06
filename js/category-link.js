@@ -145,7 +145,7 @@ function categoryTag(name, options = {}) {
         extraStyles = `style="--cat-accent: ${theme.color};"`;
     }
 
-    return `<a href="${url}" class="category-pill-link ${variantClasses} ${customClass}" data-category="${escapeCategoryHtml(upper)}" aria-label="${ariaLabel}" title="${safeText} വിഭാഗത്തിലെ ലേഖനങ്ങൾ" onclick="if(window.handleCategoryLinkClick) return window.handleCategoryLinkClick(event, '${escapeCategoryHtml(upper)}'); event.stopPropagation();" ${extraStyles}>${innerContent}</a>`;
+    return `<a href="${escapeCategoryHtml(url)}" class="category-pill-link ${variantClasses} ${customClass}" data-category="${escapeCategoryHtml(upper)}" aria-label="${ariaLabel}" title="${safeText} വിഭാഗത്തിലെ ലേഖനങ്ങൾ" onclick="if(window.handleCategoryLinkClick) return window.handleCategoryLinkClick(event, '${escapeCategoryHtml(upper)}'); event.stopPropagation();" ${extraStyles}>${innerContent}</a>`;
 }
 
 // Global window registration

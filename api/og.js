@@ -7,6 +7,7 @@
 import fs from "fs";
 import path from "path";
 import { resolveFirebaseProjectId } from "../js/firebase-project.js";
+import { isExcludedPublicRecord } from "../js/public-status.js";
 
 const FIRESTORE_PROJECT_ID = resolveFirebaseProjectId(process.env.VITE_FIREBASE_PROJECT_ID);
 const FIRESTORE_API_KEY = "AIzaSyBTKoMKudzOtgv-BY5jlgs7dNl62S9e3HE";
@@ -14,6 +15,39 @@ const DEFAULT_SITE_TITLE = "NUQTHA - നുഖ്ത | Malayalam Publishing Plat
 const DEFAULT_SITE_DESC = "A modern Malayalam personal publishing platform and newsroom with realtime articles, category feeds, reader mode, and admin publisher.";
 const DEFAULT_BANNER = "https://nuqtha.vercel.app/og-cover.svg";
 const DOMAIN = "https://nuqtha.vercel.app";
+const ALLOWED_COLLECTIONS = new Set(["articles", "books", "authors", "categories"]);
+const CONTENT_COLLECTIONS = new Set(["articles", "books"]);
+const ALLOWED_PAGE_REDIRECT_HOSTS = new Set(["nuqtha.vercel.app", "nuqtha-official.vercel.app"]);
+const ALLOWED_IMAGE_HOSTS = new Set([
+    "firebasestorage.googleapis.com",
+    "nuqtha.vercel.app",
+    "nuqtha-c0900.firebasestorage.app",
+    "storage.googleapis.com",
+    "nuqtha-official.vercel.app"
+]);
+
+function validateHttpsAllowlistUrl(rawUrl, allowedHosts = ALLOWED_IMAGE_HOSTS) {
+    if (!rawUrl || typeof rawUrl !== "string") return "";
+    const trimmed = rawUrl.trim();
+    if (!trimmed) return "";
+    try {
+        const parsed = trimmed.startsWith("/") && !trimmed.startsWith("//")
+            ? new URL(trimmed, DOMAIN)
+            : new URL(trimmed);
+        if (parsed.protocol !== "https:") return "";
+        if (parsed.username || parsed.password) return "";
+        if (!allowedHosts.has(parsed.hostname.toLowerCase())) return "";
+        return parsed.href;
+    } catch (_) {
+        return "";
+    }
+}
+
+function stripLeadingPrefix(value = "", prefix = "") {
+    const text = String(value || "");
+    if (!prefix) return text;
+    return text.startsWith(prefix) ? text.slice(prefix.length) : text;
+}
 
 function escapeHtml(str = "") {
     return String(str)
@@ -34,8 +68,8 @@ function cleanText(text = "", maxLen = 200) {
 function getRemoteImage(fields) {
     for (const name of ["thumbnailUrl", "ogImage", "imageUrl", "coverImage", "coverUrl", "thumbnail", "thumbUrl", "image", "cover"]) {
         const value = fields?.[name]?.stringValue?.trim();
-        if (/^https?:\/\//i.test(value || "")) return value;
-        if (value && value.startsWith("/") && !value.startsWith("//")) return `${DOMAIN}${value}`;
+        const validated = validateHttpsAllowlistUrl(value, ALLOWED_IMAGE_HOSTS);
+        if (validated) return validated;
     }
     return "";
 }
@@ -49,9 +83,24 @@ function hasInlineImage(fields) {
     return false;
 }
 
-function isPubliclyPublished(fields = {}) {
+function isPubliclyPublished(fields = {}, docId = "") {
+    if (!fields || typeof fields !== "object") return false;
+    if (fields.visible?.booleanValue === false) return false;
     const status = fields.status?.stringValue;
-    return typeof status === "string" && status.trim().toLowerCase() === "published";
+    if (typeof status !== "string") return false;
+    const normalized = status.trim().toLowerCase();
+    if (normalized !== "published" && normalized !== "approved") return false;
+    return !isExcludedPublicRecord({
+        id: docId,
+        slug: fields.slug?.stringValue || "",
+        bookSlug: fields.bookSlug?.stringValue || "",
+        title: fields.title?.stringValue || "",
+        bookTitle: fields.bookTitle?.stringValue || "",
+        bookName: fields.bookName?.stringValue || "",
+        type: fields.type?.stringValue || "",
+        category: fields.category?.stringValue || "",
+        isBook: fields.isBook?.booleanValue === true
+    });
 }
 
 function slugifyText(str = "") {
@@ -89,23 +138,27 @@ async function fetchArticle(idOrSlug, bookSlug = "", includeDrafts = false) {
     ])).filter(Boolean);
 
     const collections = ["articles", "books"];
+    const isSafeDocId = Boolean(cleanId) && cleanId.length <= 200 && !cleanId.includes("/") && !cleanId.includes("..");
 
     // 1. Direct fetch by ID across articles and books
     let directMatch = null;
     let directDraft = null;
-    for (const col of collections) {
-        try {
-            const docUrl = `https://firestore.googleapis.com/v1/projects/${FIRESTORE_PROJECT_ID}/databases/(default)/documents/${col}/${encodeURIComponent(cleanId)}?key=${FIRESTORE_API_KEY}`;
-            const res = await fetch(docUrl);
-            if (res.ok) {
-                const data = await res.json();
-                if (data && data.fields) {
-                    const match = { id: cleanId, fields: data.fields, collection: col };
-                    if (isPubliclyPublished(data.fields)) directMatch = directMatch || match;
-                    else directDraft = directDraft || match;
+    if (isSafeDocId) {
+        for (const col of collections) {
+            if (!ALLOWED_COLLECTIONS.has(col) || !CONTENT_COLLECTIONS.has(col)) continue;
+            try {
+                const docUrl = `https://firestore.googleapis.com/v1/projects/${FIRESTORE_PROJECT_ID}/databases/(default)/documents/${col}/${encodeURIComponent(cleanId)}?key=${FIRESTORE_API_KEY}`;
+                const res = await fetch(docUrl);
+                if (res.ok) {
+                    const data = await res.json();
+                    if (data && data.fields) {
+                        const match = { id: cleanId, fields: data.fields, collection: col };
+                        if (isPubliclyPublished(data.fields, cleanId)) directMatch = directMatch || match;
+                        else directDraft = directDraft || match;
+                    }
                 }
-            }
-        } catch (_) {}
+            } catch (_) {}
+        }
     }
     if (directDraft) return includeDrafts ? directDraft : null;
     if (directMatch) return directMatch;
@@ -158,7 +211,7 @@ async function fetchArticle(idOrSlug, bookSlug = "", includeDrafts = false) {
                 if (matched) {
                     const docId = matched.name ? matched.name.split("/").pop() : cleanId;
                     const match = { id: docId, fields: matched.fields || {}, collection: col };
-                    if (isPubliclyPublished(matched.fields || {})) slugMatch = slugMatch || match;
+                    if (isPubliclyPublished(matched.fields || {}, docId)) slugMatch = slugMatch || match;
                     else slugDraft = slugDraft || match;
                 }
             }
@@ -215,7 +268,7 @@ async function fetchArticle(idOrSlug, bookSlug = "", includeDrafts = false) {
                             )
                         ) {
                             const match = { id: docId, fields, collection: col };
-                            if (isPubliclyPublished(fields)) fallbackMatch = fallbackMatch || match;
+                            if (isPubliclyPublished(fields, docId)) fallbackMatch = fallbackMatch || match;
                             else fallbackDraft = fallbackDraft || match;
                         }
                     }
@@ -262,7 +315,11 @@ export default async function handler(req, res) {
 
     // If a human visits /api/og directly in their browser, redirect to the clean story path
     if (!isBot && rawId && !req.query?.debug) {
-        return res.redirect(302, `${DOMAIN}${cleanPath}`);
+        const redirectTarget = validateHttpsAllowlistUrl(`${DOMAIN}${cleanPath}`, ALLOWED_PAGE_REDIRECT_HOSTS);
+        if (!redirectTarget) {
+            return res.status(404).send("Not found");
+        }
+        return res.redirect(302, redirectTarget);
     }
 
     let title = DEFAULT_SITE_TITLE;
@@ -281,7 +338,7 @@ export default async function handler(req, res) {
                 article.fields.bookName?.stringValue;
             if (linkedBookId) {
                 const linkedBook = await fetchArticle(linkedBookId, "", true);
-                if (linkedBook?.fields && !isPubliclyPublished(linkedBook.fields)) article = null;
+                if (linkedBook?.fields && !isPubliclyPublished(linkedBook.fields, linkedBook.id)) article = null;
             }
         }
 
@@ -304,10 +361,10 @@ export default async function handler(req, res) {
             let rawImage = getRemoteImage(f);
             let hasInline = hasInlineImage(f);
 
-            // Fallback: If chapter has no own image, inherit from parent book
+            // Fallback: If chapter has no own image, inherit from published parent book
             if (!rawImage && !hasInline && (f.bookId?.stringValue || f.bookName?.stringValue || f.parentBookId?.stringValue)) {
                 const parentKey = f.parentBookId?.stringValue || f.bookId?.stringValue || f.bookName?.stringValue;
-                const bookDoc = await fetchArticle(parentKey, "", true);
+                const bookDoc = await fetchArticle(parentKey, "", false);
                 if (bookDoc && bookDoc.fields) {
                     rawImage = getRemoteImage(bookDoc.fields);
                     if (!rawImage && hasInlineImage(bookDoc.fields)) {
@@ -316,8 +373,9 @@ export default async function handler(req, res) {
                 }
             }
 
-            if (rawImage) {
-                imageUrl = rawImage.replace(/^http:\/\//i, "https://");
+            const safeRemoteImage = validateHttpsAllowlistUrl(rawImage, ALLOWED_IMAGE_HOSTS);
+            if (safeRemoteImage) {
+                imageUrl = safeRemoteImage;
                 imageMime = imageUrl.toLowerCase().endsWith(".png") ? "image/png" : "image/jpeg";
             } else if (hasInline) {
                 imageUrl = `${DOMAIN}/api/image?id=${encodeURIComponent(articleId)}`;
@@ -331,14 +389,16 @@ export default async function handler(req, res) {
             const artSlug = f.slug?.stringValue || slugifyText(f.title?.stringValue) || articleId;
             const isBookDoc = article.collection === "books" || f.type?.stringValue === "BOOK" || isEdition;
             if (isBookDoc) {
-                shareUrl = `${DOMAIN}/book/${encodeURIComponent(artSlug.replace(/^book\//, ''))}`;
+                shareUrl = `${DOMAIN}/book/${encodeURIComponent(stripLeadingPrefix(artSlug, "book/"))}`;
             } else if (f.bookName?.stringValue || bookSlug) {
                 const bSlug = bookSlug || f.bookSlug?.stringValue || slugifyText(f.bookName.stringValue);
-                const cSlug = artSlug.replace(/^story\//, '').replace(new RegExp(`^${bSlug}/`), '');
+                const strippedStory = stripLeadingPrefix(artSlug, "story/");
+                const cSlug = stripLeadingPrefix(strippedStory, bSlug ? `${bSlug}/` : "");
                 shareUrl = `${DOMAIN}/story/${encodeURIComponent(bSlug)}/${encodeURIComponent(cSlug)}`;
             } else {
-                shareUrl = `${DOMAIN}/story/${encodeURIComponent(artSlug.replace(/^story\//, ''))}`;
+                shareUrl = `${DOMAIN}/story/${encodeURIComponent(stripLeadingPrefix(artSlug, "story/"))}`;
             }
+            shareUrl = validateHttpsAllowlistUrl(shareUrl, ALLOWED_PAGE_REDIRECT_HOSTS) || DOMAIN;
         }
     }
 

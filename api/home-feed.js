@@ -12,6 +12,7 @@ import { filterPublicCollections } from "../js/public-status.js";
 const FIRESTORE_PROJECT_ID = resolveFirebaseProjectId(process.env.VITE_FIREBASE_PROJECT_ID);
 const FIRESTORE_API_KEY = "AIzaSyBTKoMKudzOtgv-BY5jlgs7dNl62S9e3HE";
 const REST_BASE = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(FIRESTORE_PROJECT_ID)}/databases/(default)/documents`;
+const ALLOWED_HOME_COLLECTIONS = new Set(["articles", "books", "authors", "categories"]);
 
 const HOME_IMAGE_FIELDS = [
     "thumbUrl", "thumbnailUrl", "thumbnail", "thumb",
@@ -66,7 +67,7 @@ function isStaticFallbackUrl(url) {
 }
 
 function isRemoteHttpUrl(url) {
-    return /^(?:https?:\/\/|\/(?!\/))/i.test(url) && !isStaticFallbackUrl(url);
+    return /^(?:https:\/\/|\/(?!\/))/i.test(url) && !isStaticFallbackUrl(url);
 }
 
 function isDataImage(url) {
@@ -172,6 +173,9 @@ function slimRecordForHome(rawDoc, id, collectionName) {
 }
 
 async function runHomeCollectionQuery(collectionName, publishedOnly = true) {
+    if (!ALLOWED_HOME_COLLECTIONS.has(collectionName) || (collectionName !== "articles" && collectionName !== "books")) {
+        throw new Error(`Disallowed collection access: ${collectionName}`);
+    }
     const structuredQuery = {
         from: [{ collectionId: collectionName }],
         select: { fields: HOME_SELECT_FIELDS.map(fieldPath => ({ fieldPath })) },
@@ -206,7 +210,8 @@ async function runHomeCollectionQuery(collectionName, publishedOnly = true) {
     return (Array.isArray(rows) ? rows : [])
         .map(row => row?.document)
         .filter(Boolean)
-        .map(doc => slimRecordForHome(decodeFields(doc.fields || {}), doc.name.split("/").pop(), collectionName));
+        .map(doc => slimRecordForHome(decodeFields(doc.fields || {}), doc.name.split("/").pop(), collectionName))
+        .filter(item => (item.status === "published" || item.status === "approved") && item.visible !== false);
 }
 
 async function fetchMetaDoc() {
@@ -226,20 +231,33 @@ async function fetchMetaDoc() {
 }
 
 async function fetchCategoriesList() {
+    if (!ALLOWED_HOME_COLLECTIONS.has("categories")) return [];
     try {
         const res = await fetch(`${REST_BASE}/categories?pageSize=200&key=${encodeURIComponent(FIRESTORE_API_KEY)}`);
         if (!res.ok) return [];
         const json = await res.json();
-        return (json.documents || []).map(doc => ({
-            id: doc.name.split("/").pop(),
-            ...decodeFields(doc.fields || {})
-        }));
+        return (json.documents || []).map(doc => {
+            const id = doc.name.split("/").pop();
+            const f = decodeFields(doc.fields || {});
+            const rawStatus = f.status !== undefined && f.status !== null ? String(f.status).trim().toLowerCase() : "";
+            if ((rawStatus && rawStatus !== "published" && rawStatus !== "approved") || f.visible === false) {
+                return null;
+            }
+            return {
+                id,
+                name: typeof f.name === "string" ? f.name : "",
+                slug: typeof f.slug === "string" ? f.slug : id,
+                order: Number.isFinite(Number(f.order)) ? Number(f.order) : 0,
+                visible: f.visible !== false
+            };
+        }).filter(Boolean);
     } catch (_) {
         return [];
     }
 }
 
 async function fetchAuthorsLean() {
+    if (!ALLOWED_HOME_COLLECTIONS.has("authors")) return [];
     try {
         const res = await fetch(`${REST_BASE}/authors?pageSize=100&key=${encodeURIComponent(FIRESTORE_API_KEY)}`);
         if (!res.ok) return [];
@@ -247,6 +265,10 @@ async function fetchAuthorsLean() {
         return (json.documents || []).map(doc => {
             const id = doc.name.split("/").pop();
             const f = decodeFields(doc.fields || {});
+            const rawStatus = f.status !== undefined && f.status !== null ? String(f.status).trim().toLowerCase() : "";
+            if ((rawStatus && rawStatus !== "published" && rawStatus !== "approved") || f.visible === false) {
+                return null;
+            }
             const photoUrl = normalizeImageString(f.photoUrl);
             return {
                 id,
@@ -256,7 +278,7 @@ async function fetchAuthorsLean() {
                 bio: f.bio || "",
                 photoUrl: isRemoteHttpUrl(photoUrl) ? photoUrl : ""
             };
-        });
+        }).filter(Boolean);
     } catch (_) {
         return [];
     }

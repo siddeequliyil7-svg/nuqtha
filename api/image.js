@@ -5,17 +5,81 @@
  */
 
 import { resolveFirebaseProjectId } from "../js/firebase-project.js";
+import { isExcludedPublicRecord } from "../js/public-status.js";
 
 const FIRESTORE_PROJECT_ID = resolveFirebaseProjectId(process.env.VITE_FIREBASE_PROJECT_ID);
 const FIRESTORE_API_KEY = "AIzaSyBTKoMKudzOtgv-BY5jlgs7dNl62S9e3HE";
 const DEFAULT_BANNER = "https://nuqtha.vercel.app/og-cover.svg";
 const DOMAIN = "https://nuqtha.vercel.app";
+const ALLOWED_COLLECTIONS = new Set(["articles", "books", "authors", "categories"]);
+const IMAGE_COLLECTIONS = new Set(["articles", "books"]);
+const ALLOWED_REDIRECT_HOSTS = new Set([
+    "firebasestorage.googleapis.com",
+    "nuqtha.vercel.app",
+    "nuqtha-c0900.firebasestorage.app",
+    "storage.googleapis.com",
+    "nuqtha-official.vercel.app"
+]);
+const ALLOWED_INLINE_MIMES = new Set([
+    "image/jpeg",
+    "image/jpg",
+    "image/png",
+    "image/webp",
+    "image/gif",
+    "image/avif"
+]);
+
+function validateRedirectUrl(rawUrl) {
+    if (!rawUrl || typeof rawUrl !== "string") return "";
+    const trimmed = rawUrl.trim();
+    if (!trimmed) return "";
+    try {
+        const parsed = trimmed.startsWith("/") && !trimmed.startsWith("//")
+            ? new URL(trimmed, DOMAIN)
+            : new URL(trimmed);
+        if (parsed.protocol !== "https:") return "";
+        if (parsed.username || parsed.password) return "";
+        if (!ALLOWED_REDIRECT_HOSTS.has(parsed.hostname.toLowerCase())) return "";
+        return parsed.href;
+    } catch (_) {
+        return "";
+    }
+}
+
+function redirectSafely(res, candidateUrl = DEFAULT_BANNER) {
+    const safeTarget = validateRedirectUrl(candidateUrl) || validateRedirectUrl(DEFAULT_BANNER);
+    if (!safeTarget) {
+        return res.status(404).send("Not found");
+    }
+    return res.redirect(302, safeTarget);
+}
+
+function isDocPublished(fields = {}, docId = "") {
+    if (!fields || typeof fields !== "object") return false;
+    if (fields.visible?.booleanValue === false) return false;
+    const rawStatus = fields.status?.stringValue;
+    if (typeof rawStatus !== "string") return false;
+    const status = rawStatus.trim().toLowerCase();
+    if (status !== "published" && status !== "approved") return false;
+    const record = {
+        id: docId,
+        slug: fields.slug?.stringValue || "",
+        bookSlug: fields.bookSlug?.stringValue || "",
+        title: fields.title?.stringValue || "",
+        bookTitle: fields.bookTitle?.stringValue || "",
+        bookName: fields.bookName?.stringValue || "",
+        type: fields.type?.stringValue || "",
+        category: fields.category?.stringValue || "",
+        isBook: fields.isBook?.booleanValue === true
+    };
+    return !isExcludedPublicRecord(record);
+}
 
 function getRemoteImage(fields) {
     for (const name of ["thumbnailUrl", "ogImage", "imageUrl", "coverImage", "coverUrl", "thumbnail", "thumbUrl", "image", "cover"]) {
         const value = fields?.[name]?.stringValue?.trim();
-        if (/^https?:\/\//i.test(value || "")) return value;
-        if (value && value.startsWith("/") && !value.startsWith("//")) return `${DOMAIN}${value}`;
+        const validated = validateRedirectUrl(value);
+        if (validated) return validated;
     }
     return "";
 }
@@ -29,8 +93,10 @@ function getInlineBase64Image(fields) {
         if (value.startsWith("data:image/")) {
             const match = value.match(/^data:(image\/[a-zA-Z0-9+.-]+);base64,(.+)$/s);
             if (match) {
+                const mime = match[1].toLowerCase();
+                if (!ALLOWED_INLINE_MIMES.has(mime)) continue;
                 return {
-                    mime: match[1].toLowerCase(),
+                    mime,
                     buffer: Buffer.from(match[2].trim(), "base64")
                 };
             }
@@ -80,21 +146,29 @@ async function fetchArticleDoc(identifier, preferredCollection = "") {
         slugifyText(cleanId)
     ])).filter(Boolean);
 
-    const normalizedPref = preferredCollection === "articles" || preferredCollection === "books" ? preferredCollection : "";
+    const normalizedPref = ALLOWED_COLLECTIONS.has(preferredCollection) && IMAGE_COLLECTIONS.has(preferredCollection)
+        ? preferredCollection
+        : "";
     const collections = normalizedPref
         ? [normalizedPref, normalizedPref === "articles" ? "books" : "articles"]
         : ["articles", "books"];
 
-    // 1. Direct fetch by ID across articles and books
-    for (const col of collections) {
-        try {
-            const firestoreUrl = `https://firestore.googleapis.com/v1/projects/${FIRESTORE_PROJECT_ID}/databases/(default)/documents/${col}/${encodeURIComponent(cleanId)}?key=${FIRESTORE_API_KEY}`;
-            const response = await fetch(firestoreUrl);
-            if (response.ok) {
-                const data = await response.json();
-                if (data && data.fields) return data.fields;
-            }
-        } catch (_) {}
+    // 1. Direct fetch by ID across articles and books (strictly published documents only)
+    const isSafeDocId = Boolean(cleanId) && cleanId.length <= 200 && !cleanId.includes("/") && !cleanId.includes("..");
+    if (isSafeDocId) {
+        for (const col of collections) {
+            if (!ALLOWED_COLLECTIONS.has(col) || !IMAGE_COLLECTIONS.has(col)) continue;
+            try {
+                const firestoreUrl = `https://firestore.googleapis.com/v1/projects/${FIRESTORE_PROJECT_ID}/databases/(default)/documents/${col}/${encodeURIComponent(cleanId)}?key=${FIRESTORE_API_KEY}`;
+                const response = await fetch(firestoreUrl);
+                if (response.ok) {
+                    const data = await response.json();
+                    if (data && data.fields) {
+                        return isDocPublished(data.fields, cleanId) ? data.fields : null;
+                    }
+                }
+            } catch (_) {}
+        }
     }
 
     // 2. Structured query with IN filter for candidate slugs across articles and books
@@ -140,13 +214,15 @@ async function fetchArticleDoc(identifier, preferredCollection = "") {
             if (res.ok) {
                 const results = await res.json();
                 const matched = Array.isArray(results) ? results.find(r => r && r.document)?.document : null;
-                if (matched && matched.fields) return matched.fields;
+                const matchedId = matched?.name ? matched.name.split("/").pop() : "";
+                if (matched && matched.fields && isDocPublished(matched.fields, matchedId)) return matched.fields;
             }
         } catch (_) {}
     }
 
     // 3. Scan recent documents across articles and books
     for (const col of collections) {
+        if (!ALLOWED_COLLECTIONS.has(col) || !IMAGE_COLLECTIONS.has(col)) continue;
         try {
             const listUrl = `https://firestore.googleapis.com/v1/projects/${FIRESTORE_PROJECT_ID}/databases/(default)/documents:runQuery?key=${FIRESTORE_API_KEY}`;
             const res = await fetch(listUrl, {
@@ -175,6 +251,7 @@ async function fetchArticleDoc(identifier, preferredCollection = "") {
                         const fields = doc.fields || {};
                         const titleSlug = slugifyText(fields.title?.stringValue || "");
                         const docId = doc.name ? doc.name.split("/").pop() : "";
+                        if (!isDocPublished(fields, docId)) continue;
                         const itemSlug = fields.slug?.stringValue || "";
                         const itemNoPrefix = itemSlug.split("/").pop();
 
@@ -217,19 +294,19 @@ export default async function handler(req, res) {
     }
 
     if (!rawId) {
-        return res.redirect(302, DEFAULT_BANNER);
+        return redirectSafely(res, DEFAULT_BANNER);
     }
 
     try {
         const fields = await fetchArticleDoc(rawId, preferredCol);
         if (!fields) {
-            return res.redirect(302, DEFAULT_BANNER);
+            return redirectSafely(res, DEFAULT_BANNER);
         }
 
         let rawImage = getRemoteImage(fields);
         let inlineImage = getInlineBase64Image(fields);
 
-        // If chapter has no own image, fallback to parent book
+        // If chapter has no own image, fallback to parent book (published parent books only)
         if (!rawImage && !inlineImage && (fields.bookId?.stringValue || fields.bookName?.stringValue || fields.parentBookId?.stringValue)) {
             const parentKey = fields.parentBookId?.stringValue || fields.bookId?.stringValue || fields.bookName?.stringValue;
             const bookFields = await fetchArticleDoc(parentKey);
@@ -241,22 +318,25 @@ export default async function handler(req, res) {
             }
         }
 
-        // If it's a remote HTTPS URL, redirect directly
+        // If it's a validated HTTPS URL on an allowlisted host, redirect directly
         if (rawImage) {
-            const secureUrl = rawImage.replace(/^http:\/\//i, "https://");
-            return res.redirect(302, secureUrl);
+            const validTarget = validateRedirectUrl(rawImage);
+            if (validTarget) {
+                return redirectSafely(res, validTarget);
+            }
         }
 
         if (inlineImage) {
             res.setHeader("Content-Type", inlineImage.mime);
             res.setHeader("Content-Length", inlineImage.buffer.length);
+            res.setHeader("X-Content-Type-Options", "nosniff");
             res.setHeader("Cache-Control", "public, max-age=86400, s-maxage=604800, stale-while-revalidate=86400");
             return res.status(200).send(inlineImage.buffer);
         }
 
-        return res.redirect(302, DEFAULT_BANNER);
+        return redirectSafely(res, DEFAULT_BANNER);
     } catch (err) {
         console.error("[api/image] Error serving image:", err);
-        return res.redirect(302, DEFAULT_BANNER);
+        return redirectSafely(res, DEFAULT_BANNER);
     }
 }

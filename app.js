@@ -1002,7 +1002,7 @@ function getBookCoverItems(items) {
 function updateMoreCategoriesMenu() {
     const categoryLinks = getVisibleCategories()
         .map(category => `
-            <a href="${categoryUrl(category.slug)}" data-category="${escapeHtml(category.slug)}" class="articles-dropdown-item flex items-center px-4 py-2 hover:bg-[#b4532c]/10 dark:hover:bg-white/10 text-xs font-bold text-[#1e1b18] dark:text-white transition font-english">
+            <a href="${escapeHtml(categoryUrl(category.slug))}" data-category="${escapeHtml(category.slug)}" class="articles-dropdown-item flex items-center px-4 py-2 hover:bg-[#b4532c]/10 dark:hover:bg-white/10 text-xs font-bold text-[#1e1b18] dark:text-white transition font-english">
                 <span>${escapeHtml(category.name)}</span>
             </a>
         `).join("");
@@ -1012,7 +1012,7 @@ function updateMoreCategoriesMenu() {
     const drawerContainer = document.getElementById("drawer-dynamic-categories");
     if (drawerContainer) {
         drawerContainer.innerHTML = getVisibleCategories().map(category => `
-            <a href="${categoryUrl(category.slug)}" class="drawer-nav-item drawer-link" data-category="${escapeHtml(category.slug)}">
+            <a href="${escapeHtml(categoryUrl(category.slug))}" class="drawer-nav-item drawer-link" data-category="${escapeHtml(category.slug)}">
                 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16M6 5v15m12-15v15M3 20h18M9 9h6m-6 4h6"/></svg>
                 <span>${escapeHtml(category.name)}</span>
             </a>
@@ -2390,7 +2390,7 @@ function renderHomeFeed(container) {
     orderedCategories.forEach(category => {
         const theme = getCategoryTheme();
         html += `
-            <section class="category-section-block home-editorial-section category-section-${category.slug}" data-home-category-section="${escapeHtml(category.slug)}">
+            <section class="category-section-block home-editorial-section category-section-${escapeHtml(category.slug)}" data-home-category-section="${escapeHtml(category.slug)}">
                 ${buildCategorySectionHeader(category.slug, false, false, theme)}
                 <div class="home-category-content min-h-[8rem]"></div>
             </section>
@@ -2431,7 +2431,7 @@ function renderCategoryFeed(container, category) {
             <div class="flex items-center gap-2">
                 <span class="text-xs font-bold text-[#8c7a6b] dark:text-[#94a3b8]">വിഭാഗം:</span>
                 <span class="category-glass-badge">
-                    <span class="font-english text-xs font-black tracking-widest uppercase">${categoryLabel(category)}</span>
+                    <span class="font-english text-xs font-black tracking-widest uppercase">${escapeHtml(categoryLabel(category))}</span>
                 </span>
             </div>
             <button class="show-all-home-btn text-xs font-bold text-[#b4532c] hover:text-[#923e1b] dark:text-[#f87171] dark:hover:text-white transition flex items-center gap-1 font-english">
@@ -2462,7 +2462,7 @@ function renderCategoryFeed(container, category) {
         <div class="flex items-center gap-2">
             <span class="text-xs font-bold text-[#8c7a6b] dark:text-[#94a3b8]">വിഭാഗം:</span>
             <span class="category-glass-badge">
-                <span class="font-english text-xs font-black tracking-widest uppercase">${categoryLabel(category)}</span>
+                <span class="font-english text-xs font-black tracking-widest uppercase">${escapeHtml(categoryLabel(category))}</span>
             </span>
             <span class="text-xs text-[#8c7a6b] dark:text-[#94a3b8]">(${filtered.length} ലേഖനങ്ങൾ)</span>
         </div>
@@ -2497,7 +2497,7 @@ function buildCategorySectionHeader(cat, hasMore, isFilteredView = false, theme 
     const label = cat === "ALL" ? "പുതിയ ലേഖനങ്ങൾ" : categoryLabel(cat);
     const t = theme || getCategoryTheme();
     const showMoreBtn = (hasMore && !isFilteredView)
-        ? `<a href="${categoryUrl(cat)}" class="show-more-pill" data-category="${cat}" title="${label} വിഭാഗത്തിലെ എല്ലാ ലേഖനങ്ങളും കാണുക" style="border-color: ${t.color}40; color: ${t.color};">
+        ? `<a href="${escapeHtml(categoryUrl(cat))}" class="show-more-pill" data-category="${escapeHtml(cat)}" title="${escapeHtml(label)} വിഭാഗത്തിലെ എല്ലാ ലേഖനങ്ങളും കാണുക" style="border-color: ${t.color}40; color: ${t.color};">
             <span class="font-english">VIEW ALL</span>
             <span class="opacity-70 text-[9px] font-['Noto_Sans_Malayalam'] hidden sm:inline">(എല്ലാം കാണുക)</span>
             <span class="text-xs">&rsaquo;</span>
@@ -2961,7 +2961,7 @@ function buildBannerCarousel(articles) {
             '<div class="banner-slide-bg" style="' + bgStyle + '"></div>' +
             '<div class="banner-slide-overlay"></div>' +
             '<a href="' + getStoryUrl(art) + '" class="banner-slide-content" draggable="false">' +
-                '<span class="banner-cat-pill">' + catLabel + '</span>' +
+                '<span class="banner-cat-pill">' + escapeHtml(catLabel) + '</span>' +
                 '<h2 class="banner-slide-title">' + cleanTitle + '</h2>' +
                 (excerpt ? '<p class="banner-slide-excerpt">' + excerpt + '</p>' : '') +
                 '<div class="banner-slide-meta flex items-center gap-2">' +
@@ -3591,13 +3591,13 @@ function buildBookShowcaseSection(bookCovers, allArticles) {
     const buildBooksHeading = includeShowMore => `
         <div class="category-section-header home-book-section-header">
             <h2 class="home-editorial-heading">
-                <a href="${categoryUrl('BOOKS')}" class="category-pill-link category-section-title-link" data-category="BOOKS" title="എല്ലാ പുസ്തകങ്ങളും കാണുക (View all books)" aria-label="എല്ലാ പുസ്തകങ്ങളും കാണുക">
+                <a href="${escapeHtml(categoryUrl('BOOKS'))}" class="category-pill-link category-section-title-link" data-category="BOOKS" title="എല്ലാ പുസ്തകങ്ങളും കാണുക (View all books)" aria-label="എല്ലാ പുസ്തകങ്ങളും കാണുക">
                     <span class="home-editorial-heading-dot" aria-hidden="true"></span>
                     <span class="font-english" translate="no">BOOKS &amp; EDITIONS</span>
                 </a>
             </h2>
             ${includeShowMore ? `
-                <a href="${categoryUrl('BOOKS')}" class="show-more-pill" data-category="BOOKS" title="എല്ലാ പുസ്തകങ്ങളും കാണുക" style="border-color: #b4532c40; color: #b4532c;">
+                <a href="${escapeHtml(categoryUrl('BOOKS'))}" class="show-more-pill" data-category="BOOKS" title="എല്ലാ പുസ്തകങ്ങളും കാണുക" style="border-color: #b4532c40; color: #b4532c;">
                     <span class="font-english text-[11px] sm:text-xs" translate="no">SHOW MORE</span>
                     <span class="opacity-70 text-[9px] font-['Noto_Sans_Malayalam'] hidden sm:inline">(എല്ലാം കാണുക)</span>
                     <span class="text-xs">&rsaquo;</span>
