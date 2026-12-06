@@ -1,0 +1,186 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isApprovedAdmin() {
+      return request.auth != null
+        && request.auth.token.email_verified == true
+        && request.auth.token.email in [
+          'sayyidsalman314@gmail.com',
+          'aboobakersiddeequliyil@gmail.com',
+          'admin@nuqtha.com',
+          'nuqtha.editor@gmail.com'
+        ];
+    }
+
+    function isPublished() {
+      return resource.data.get('status', '') in ['published', 'approved'];
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidUserId(id) {
+      return id is string && id.size() > 0 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isAllowedUserClientKeys(keys) {
+      return keys.hasOnly([
+        'uid', 'displayName', 'name', 'email', 'phoneNumber',
+        'photoURL', 'avatar', 'bio', 'provider', 'providerId',
+        'role', 'createdAt', 'updatedAt', 'lastLogin', 'lastLoginAt',
+        'lastActive', 'loginCount', 'lastDevice',
+        'activeDeviceId', 'activeSessionToken', 'sessionUpdatedAt', 'sessionDeviceLabel'
+      ]);
+    }
+
+    function hasValidUserClientFieldTypes(data) {
+      return (!data.keys().hasAny(['uid']) || (data.uid is string && data.uid == request.auth.uid))
+        && (!data.keys().hasAny(['displayName']) || (data.displayName is string && data.displayName.size() <= 150))
+        && (!data.keys().hasAny(['name']) || (data.name is string && data.name.size() <= 150))
+        && (!data.keys().hasAny(['email']) || (data.email is string && data.email.size() <= 200))
+        && (!data.keys().hasAny(['phoneNumber']) || (data.phoneNumber is string && data.phoneNumber.size() <= 40))
+        && (!data.keys().hasAny(['photoURL']) || (data.photoURL is string && data.photoURL.size() <= 200000))
+        && (!data.keys().hasAny(['avatar']) || (data.avatar is string && data.avatar.size() <= 200000))
+        && (!data.keys().hasAny(['bio']) || (data.bio is string && data.bio.size() <= 1000))
+        && (!data.keys().hasAny(['provider']) || (data.provider is string && data.provider.size() <= 40))
+        && (!data.keys().hasAny(['providerId']) || (data.providerId is string && data.providerId.size() <= 60))
+        && (!data.keys().hasAny(['lastDevice']) || (data.lastDevice is string && data.lastDevice.size() <= 120))
+        && (!data.keys().hasAny(['activeDeviceId']) || (data.activeDeviceId is string && data.activeDeviceId.size() <= 150))
+        && (!data.keys().hasAny(['activeSessionToken']) || (data.activeSessionToken is string && data.activeSessionToken.size() <= 150))
+        && (!data.keys().hasAny(['sessionUpdatedAt']) || data.sessionUpdatedAt is int || data.sessionUpdatedAt is float)
+        && (!data.keys().hasAny(['sessionDeviceLabel']) || (data.sessionDeviceLabel is string && data.sessionDeviceLabel.size() <= 120));
+    }
+
+    match /articles/{articleId} {
+      allow read: if isApprovedAdmin() || isPublished();
+      allow create, update, delete: if isApprovedAdmin();
+
+      match /comments/{commentId} {
+        function parentIsPublished() {
+          return get(/databases/$(database)/documents/articles/$(articleId))
+            .data.get('status', '') in ['published', 'approved'];
+        }
+
+        allow read: if isApprovedAdmin() || parentIsPublished();
+        allow create: if parentIsPublished()
+          && request.auth != null
+          && request.resource.data.uid == request.auth.uid
+          && request.resource.data.keys().hasOnly([
+            'name', 'email', 'avatar', 'uid', 'comment', 'articleId', 'createdAt'
+          ]);
+        allow update, delete: if isApprovedAdmin();
+      }
+    }
+
+    match /books/{bookId} {
+      allow read: if isApprovedAdmin() || isPublished();
+      allow create, update, delete: if isApprovedAdmin();
+    }
+
+    match /authors/{authorId} {
+      allow read: if true;
+      allow write: if isApprovedAdmin();
+    }
+
+    match /categories/{categoryId} {
+      allow read: if true;
+      allow write: if isApprovedAdmin();
+    }
+
+    match /settings/{settingId} {
+      allow read: if true;
+      allow write: if isApprovedAdmin();
+    }
+
+    match /users/{userId} {
+      allow get: if isApprovedAdmin()
+        || (request.auth != null && request.auth.uid == userId);
+      allow list: if isApprovedAdmin();
+
+      allow create: if isApprovedAdmin()
+        || (request.auth != null
+          && request.auth.uid == userId
+          && isValidUserId(userId)
+          && isAllowedUserClientKeys(incoming().keys())
+          && hasValidUserClientFieldTypes(incoming())
+          && (!incoming().keys().hasAny(['role']) || incoming().role == 'reader')
+          && (!incoming().keys().hasAny(['loginCount']) || incoming().loginCount == 1)
+          && (!incoming().keys().hasAny(['createdAt']) || incoming().createdAt == request.time)
+          && (!incoming().keys().hasAny(['lastLoginAt']) || incoming().lastLoginAt == request.time)
+        );
+
+      allow update: if isApprovedAdmin()
+        || (request.auth != null
+          && request.auth.uid == userId
+          && isValidUserId(userId)
+          && isAllowedUserClientKeys(incoming().diff(existing()).affectedKeys())
+          && hasValidUserClientFieldTypes(incoming())
+          && (
+            existing().keys().hasAny(['role'])
+              ? incoming().role == existing().role
+              : (!incoming().keys().hasAny(['role']) || incoming().role == 'reader')
+          )
+          && (
+            existing().keys().hasAny(['createdAt'])
+              ? incoming().createdAt == existing().createdAt
+              : (!incoming().keys().hasAny(['createdAt']) || incoming().createdAt == request.time)
+          )
+          && (
+            !incoming().diff(existing()).affectedKeys().hasAny(['loginCount'])
+            || (
+              incoming().loginCount is int
+              && incoming().loginCount == existing().get('loginCount', 0) + 1
+            )
+          )
+          && (
+            !incoming().diff(existing()).affectedKeys().hasAny(['lastLoginAt'])
+            || incoming().lastLoginAt == request.time
+          )
+        );
+
+      allow delete: if isApprovedAdmin();
+    }
+
+    match /reading_history/{entryId} {
+      allow create: if true;
+      allow read, update, delete: if isApprovedAdmin();
+    }
+
+    match /purchases/{purchaseId} {
+      allow get: if isApprovedAdmin()
+        || (request.auth != null && (
+          resource == null
+          || resource.data.userId == request.auth.uid
+          || purchaseId.matches('^' + request.auth.uid + '__.*')
+        ));
+      allow list: if isApprovedAdmin()
+        || (request.auth != null && resource.data.userId == request.auth.uid);
+      allow create: if request.auth != null
+        && request.resource.data.userId == request.auth.uid
+        && request.resource.data.bookId is string
+        && request.resource.data.paymentId is string
+        && request.resource.data.orderId is string
+        && request.resource.data.status == 'completed';
+      allow update, delete: if isApprovedAdmin();
+    }
+
+    match /stats/{statId} {
+      allow read: if isApprovedAdmin();
+      allow write: if false;
+
+      match /{subcollection=**} {
+        allow read: if isApprovedAdmin();
+        allow write: if false;
+      }
+    }
+  }
+}

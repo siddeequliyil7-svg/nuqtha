@@ -1,0 +1,108 @@
+{
+  "entities": {
+    "Article": {
+      "title": "Article or Chapter",
+      "description": "Published or draft article or book chapter document stored in /articles/{articleId}.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "maxLength": 300 },
+        "slug": { "type": "string", "maxLength": 200 },
+        "status": { "type": "string", "enum": ["published", "approved", "draft"] },
+        "category": { "type": "string", "maxLength": 120 },
+        "author": { "type": "string", "maxLength": 150 },
+        "bookId": { "type": "string", "maxLength": 128 },
+        "bookSlug": { "type": "string", "maxLength": 160 }
+      },
+      "required": ["title"]
+    },
+    "UserAccount": {
+      "title": "Reader User Profile & Session Metadata",
+      "description": "Logged-in reader profile, coarse device metadata, session lock, and login analytics (admin logins excluded).",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "displayName": { "type": "string", "maxLength": 150 },
+        "email": { "type": "string", "format": "email", "maxLength": 200 },
+        "photoURL": { "type": "string", "maxLength": 200000 },
+        "provider": { "type": "string", "maxLength": 40 },
+        "role": { "type": "string", "enum": ["reader"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "lastLoginAt": { "type": "string", "format": "date-time" },
+        "loginCount": { "type": "integer" },
+        "lastDevice": { "type": "string", "maxLength": 120 },
+        "lastViewedItem": { "type": "object" },
+        "recentViews": { "type": "array" }
+      },
+      "required": ["uid"]
+    },
+    "ContentStats": {
+      "title": "Aggregate Article or Chapter View Statistics",
+      "description": "Server-maintained view counters stored at stats/{itemType}_{itemId}. Read-only for approved admins; client writes forbidden.",
+      "type": "object",
+      "properties": {
+        "statId": { "type": "string", "maxLength": 160 },
+        "itemType": { "type": "string", "enum": ["article", "chapter"] },
+        "itemId": { "type": "string", "maxLength": 128 },
+        "bookId": { "type": "string", "maxLength": 128 },
+        "title": { "type": "string", "maxLength": 180 },
+        "slug": { "type": "string", "maxLength": 160 },
+        "totalViews": { "type": "integer" },
+        "uniqueViewers": { "type": "integer" },
+        "loggedInViews": { "type": "integer" },
+        "paidViews": { "type": "integer" },
+        "freeViews": { "type": "integer" },
+        "lastViewedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["statId", "itemType", "itemId"]
+    },
+    "DailyStats": {
+      "title": "Daily View Bucket",
+      "description": "Per-day breakdown stored under stats/{statId}/daily/{YYYY-MM-DD}.",
+      "type": "object",
+      "properties": {
+        "date": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$", "maxLength": 10 },
+        "views": { "type": "integer" },
+        "uniqueViewers": { "type": "integer" },
+        "loggedInViews": { "type": "integer" }
+      },
+      "required": ["date", "views"]
+    },
+    "ViewerLog": {
+      "title": "Logged-In Viewer Record",
+      "description": "Server-maintained logged-in viewer entry stored under stats/{statId}/viewers/{uid}. Anonymous viewers are never listed here.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "displayName": { "type": "string", "maxLength": 150 },
+        "photoURL": { "type": "string", "maxLength": 2000 },
+        "firstViewedAt": { "type": "string", "format": "date-time" },
+        "lastViewedAt": { "type": "string", "format": "date-time" },
+        "count": { "type": "integer" },
+        "paid": { "type": "boolean" }
+      },
+      "required": ["uid", "count"]
+    }
+  },
+  "firestore": {
+    "/articles/{articleId}": {
+      "schema": { "$ref": "#/entities/Article" },
+      "description": "Articles and book chapters."
+    },
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserAccount" },
+      "description": "Reader profiles, session lock fields, login metrics, and server-recorded recentViews."
+    },
+    "/stats/{statId}": {
+      "schema": { "$ref": "#/entities/ContentStats" },
+      "description": "Aggregate view counters per article or chapter (admin read-only)."
+    },
+    "/stats/{statId}/daily/{dateKey}": {
+      "schema": { "$ref": "#/entities/DailyStats" },
+      "description": "Daily view counts for 7d/30d charts (admin read-only)."
+    },
+    "/stats/{statId}/viewers/{uid}": {
+      "schema": { "$ref": "#/entities/ViewerLog" },
+      "description": "Logged-in non-admin viewer breakdown per content item (admin read-only)."
+    }
+  }
+}
