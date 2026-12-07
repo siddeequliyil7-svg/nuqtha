@@ -26,6 +26,7 @@ import {
     readTtlCache,
     writeArticlesListCache
 } from "./js/firestore-cache.js";
+import { getCachedAuthUser, isVerifiedApprovedAdmin } from "./js/auth-system.js";
 
 let deferredBootScheduled = false;
 function scheduleDeferredBootModules() {
@@ -647,16 +648,32 @@ function setupBooksNavLink() {
     });
 }
 
+let lastMoreMenuItems = DEFAULT_FRONT_MORE_MENU;
+
+function isMoreMenuAdminItem(item) {
+    if (!item) return false;
+    const id = String(item.id || "").toLowerCase().trim();
+    const url = String(item.url || "").toLowerCase().trim();
+    const label = String(item.label || "").toUpperCase().trim();
+    return id === "menu-admin" || url.includes("admin.html") || label.includes("ADMIN");
+}
+
 function renderDynamicMoreMenu(items) {
     const dropdown = document.getElementById("more-categories-dropdown");
+    const list = Array.isArray(items) && items.length > 0 ? items : DEFAULT_FRONT_MORE_MENU;
+    lastMoreMenuItems = list;
     if (!dropdown) return;
 
-    const list = Array.isArray(items) && items.length > 0 ? items : DEFAULT_FRONT_MORE_MENU;
-    const activeItems = list.filter(item => item && item.isActive !== false);
-    const sorted = activeItems.sort((a, b) => (Number(a.order) || 0) - (Number(b.order) || 0));
+    const canSeeAdmin = isVerifiedApprovedAdmin(getCachedAuthUser());
+    const activeItems = list.filter(item => {
+        if (!item || item.isActive === false) return false;
+        if (isMoreMenuAdminItem(item) && !canSeeAdmin) return false;
+        return true;
+    });
+    const sorted = [...activeItems].sort((a, b) => (Number(a.order) || 0) - (Number(b.order) || 0));
 
     dropdown.innerHTML = sorted.map((item, index) => {
-        const isAdmin = (item.url && item.url.includes("admin.html")) || (item.label && item.label.toUpperCase().includes("ADMIN"));
+        const isAdmin = isMoreMenuAdminItem(item);
         const colorClass = isAdmin ? "text-[#b4532c] dark:text-[#f87171]" : "text-[#1e1b18] dark:text-white";
         const icon = item.icon || "🔗";
         const targetAttr = item.targetBlank ? `target="_blank" rel="noopener noreferrer"` : "";
@@ -724,6 +741,11 @@ function setupMoreDropdown() {
 
     // Load and listen to dynamic links from Firestore
     initDynamicMoreMenu();
+    if (typeof window !== "undefined") {
+        window.addEventListener("nuqtha_auth_changed", () => {
+            renderDynamicMoreMenu(lastMoreMenuItems);
+        });
+    }
 
     moreBtn.addEventListener("click", (e) => {
         e.preventDefault();
@@ -2753,7 +2775,6 @@ function buildNeutralCardPlaceholder(iconClass = "w-7 h-7 opacity-55") {
 function buildCategoryFeaturedCard(art, theme = null) {
     if (!art) return "";
     const t = theme || getCategoryTheme();
-    const dateStr = art.date || formatDate(art.createdAt);
     const cleanTitle = stripMarkdown(art.title);
     const rawPreview = art.excerpt || (art.content ? art.content.substring(0, 160) : "");
     const cleanPreview = stripMarkdown(rawPreview);
@@ -2779,12 +2800,6 @@ function buildCategoryFeaturedCard(art, theme = null) {
                 <!-- Floating Category Badge -->
                 <div class="absolute top-3 left-3 sm:top-4 sm:left-4 z-10">
                     ${categoryTag(art.category, { variant: 'category-featured-badge', theme: t })}
-                </div>
-                <!-- Floating Date -->
-                <div class="absolute top-3 right-3 sm:top-4 sm:right-4 z-10">
-                    <span class="px-2.5 py-1 rounded-full text-[10px] font-bold bg-black/50 backdrop-blur-md text-white/90 border border-white/10 font-english">
-                        ${dateStr}
-                    </span>
                 </div>
             </div>
 
@@ -2824,7 +2839,6 @@ function buildCategoryFeaturedCard(art, theme = null) {
 /* ═══════════ 1. Featured Article Card (Reference Design) ═══════════ */
 function buildFeaturedCard(art, eager = false) {
     if (!art) return "";
-    const dateStr = art.date || formatDate(art.createdAt);
     const cleanTitle = stripMarkdown(art.title);
     const rawPreview = art.excerpt || (art.content ? art.content.substring(0, 160) : "");
     const cleanPreview = stripMarkdown(rawPreview);
@@ -2850,12 +2864,9 @@ function buildFeaturedCard(art, eager = false) {
 
             <!-- Content Details Area -->
             <div class="featured-card-body p-6 sm:p-8 space-y-4">
-                <!-- Category Pill & Date Row -->
+                <!-- Category Pill Row -->
                 <div class="flex items-center justify-between gap-3 flex-wrap">
                     ${categoryTag(art.category, { variant: 'featured-pill' })}
-                    <span class="text-xs text-[#8c7a6b] dark:text-[#a0aec0] font-medium font-['Noto_Sans_Malayalam']">
-                        ${dateStr}
-                    </span>
                 </div>
 
                 <!-- Bold Title -->
@@ -2891,7 +2902,6 @@ function buildFeaturedCard(art, eager = false) {
 /* ═══════════ 2. Compact Horizontal Recent Article Card ═══════════ */
 function buildCompactRecentCard(art, theme = null) {
     if (!art) return "";
-    const dateStr = art.date || formatDate(art.createdAt);
     const cleanTitle = stripMarkdown(art.title);
     const titleStyle = art.titleColor ? `style="color: ${art.titleColor};"` : '';
 
@@ -2926,7 +2936,6 @@ function buildCompactRecentCard(art, theme = null) {
                     </div>
                     <span class="font-bold text-[#1e1b18] dark:text-white">${authorName}</span>
                     ${art.transcription ? `<span class="text-[#8c7a6b] dark:text-[#a0aec0]">(📝 ${art.transcription})</span>` : ''}
-                    <span class="text-[#8c7a6b] dark:text-[#a0aec0]">• ${dateStr}</span>
                 </div>
             </div>
         </div>
@@ -2944,7 +2953,6 @@ function buildBannerCarousel(articles) {
     if (!articles || articles.length === 0) return '';
 
     const slides = articles.map((art, i) => {
-        const dateStr = art.date || formatDate(art.createdAt);
         const catLabel = categoryLabel(art.category);
         const cleanTitle = stripMarkdown(art.title);
         const rawExcerpt = art.excerpt || (art.content ? art.content.substring(0, 160) : '');
@@ -2966,7 +2974,6 @@ function buildBannerCarousel(articles) {
                 (excerpt ? '<p class="banner-slide-excerpt">' + excerpt + '</p>' : '') +
                 '<div class="banner-slide-meta flex items-center gap-2">' +
                     '<span class="font-bold text-[#1e1b18] dark:text-white">' + authorName + '</span>' +
-                    '<span>· ' + dateStr + '</span>' +
                 '</div>' +
             '</a>' +
         '</div>';
@@ -3003,7 +3010,6 @@ function buildCarouselSection(articles) {
 
 function buildCarouselCard(art, index = 0) {
     if (!art) return "";
-    const dateStr = art.date || formatDate(art.createdAt);
     const titleStyle = art.titleColor ? 'style="color: ' + art.titleColor + ';"' : '';
     const cleanTitle = stripMarkdown(art.title);
     const authorName = art.author || "NUQTHA";
@@ -3019,7 +3025,6 @@ function buildCarouselCard(art, index = 0) {
             categoryTag(art.category, { variant: 'carousel' }) +
             '<h4 class="carousel-card-title" ' + titleStyle + '><a href="' + getStoryUrl(art) + '" class="stretched-card-link text-inherit">' + cleanTitle + '</a></h4>' +
             '<p class="carousel-card-meta font-bold text-[#1e1b18] dark:text-white">' + authorName + '</p>' +
-            '<p class="carousel-card-meta">' + dateStr + '</p>' +
         '</div>' +
     '</div>';
 }
@@ -3294,7 +3299,6 @@ function buildBookWidget(seriesName, articles) {
 
     const itemsHtml = articles.map((art, idx) => {
         const titleStyle = art.titleColor ? `style="color: ${art.titleColor};"` : '';
-        const dateStr = art.date || formatDate(art.createdAt);
         return `
         <div class="playlist-item-row group/row cursor-pointer stretched-card-wrap" data-id="${art.id}">
             <div class="playlist-index-badge">
@@ -3306,8 +3310,6 @@ function buildBookWidget(seriesName, articles) {
                 </h5>
                 <div class="flex items-center gap-2 text-[10px] text-[#8c7a6b] dark:text-[#94a3b8] font-['Noto_Sans_Malayalam']">
                     ${categoryTag(art.category, { className: 'hover:underline font-bold text-[#b4532c] dark:text-[#f87171]' })}
-                    <span>•</span>
-                    <span>${dateStr}</span>
                 </div>
             </div>
             <div class="playlist-play-icon text-[#b4532c] dark:text-[#f87171] opacity-70 group-hover/row:opacity-100 group-hover/row:translate-x-1 transition-all">
@@ -3347,7 +3349,6 @@ function buildBookCard(book, articles) {
     if (!book) return "";
     const cleanTitle = stripMarkdown(book.title);
     const count = articles.length;
-    const dateStr = book.date || formatDate(book.createdAt);
     const hasCoverSource = hasBookCoverSource(book);
     const coverImage = buildCardImageMarkup(book, "w-full h-full object-cover transition-transform duration-700 group-hover:scale-105", `${cleanTitle} cover`, 600, 800, false, "/cover-placeholder.svg");
 
@@ -3480,9 +3481,6 @@ window.openFullScreenReader = function(id) {
             transContainer.classList.add("hidden");
         }
     }
-
-    const dateEl = document.getElementById("reader-date");
-    if (dateEl) dateEl.textContent = art.date || formatDate(art.createdAt);
 
     const contentStyle = art.contentColor ? `style="color: ${art.contentColor};"` : '';
     const contentColorStyle = contentStyle;
@@ -3625,7 +3623,6 @@ function buildBookShowcaseSection(bookCovers, allArticles) {
         const cleanTitle = (typeof stripMarkdown === 'function' ? stripMarkdown(book.title || '') : (book.title || '')).trim() || 'Untitled Book';
         const count = typeof getBookArticleCount === 'function' ? getBookArticleCount(book, allArticles) : 0;
         const authorName = (book.author || book.authorName || 'നൂഖ്ത എഡിറ്റോറിയൽ').trim();
-        const displayDate = book.date || book.publishDate || '';
         const isHidden = idx >= 4;
 
         // Premium & Pricing Check
@@ -3671,7 +3668,6 @@ function buildBookShowcaseSection(bookCovers, allArticles) {
                         <span class="px-2 py-0.5 rounded-md text-[10px] font-black uppercase font-english ${isFree ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300' : 'bg-amber-100 text-amber-900 dark:bg-amber-950/60 dark:text-amber-300'}">
                             ${isFree ? '₹0 • സൗജന്യം' : `₹${price} • PREMIUM`}
                         </span>
-                        ${displayDate ? `<span>${displayDate}</span>` : ''}
                     </div>
                 </div>
             </a>
@@ -3781,9 +3777,6 @@ function renderBooksCategoryFeed(container) {
                     <!-- Details / Meta Underneath -->
                     <div class="py-2.5 px-2.5 text-center bg-[#fbf7ee]/40 dark:bg-white/[0.02] border-t border-[#ebdccb]/60 dark:border-white/10 space-y-1">
                         ${volumeIssueLabel ? `<p class="text-xs font-bold text-[#1e1b18] dark:text-white font-english tracking-wide truncate">${volumeIssueLabel}</p>` : ""}
-                        <p class="text-[10px] text-[#8c7a6b] dark:text-[#94a3b8] font-english">
-                            ${book.date || 'Recent Issue'}
-                        </p>
                         <div class="pt-1.5">
                             <span class="inline-block w-full text-center bg-[#A75D3A] text-white py-1 px-2.5 rounded-lg text-xs font-bold shadow-2xs hover:opacity-90 transition">
                                 ${isFree ? 'Read Free' : 'Buy Now'}

@@ -258,7 +258,7 @@
                                             <span>(Saved)</span>
                                             <span id="dropdown-saved-count">0</span>
                                         </button>
-                                        <a id="dropdown-admin-link" href="admin.html" class="hidden flex items-center px-4 py-2.5 hover:bg-[#b4532c]/10 dark:hover:bg-white/10 text-xs font-bold text-[#b4532c] dark:text-[#f87171] transition">അഡ്മിൻ പാനൽ (Admin)</a>
+                                        <a id="dropdown-admin-link" href="admin.html" class="hidden items-center px-4 py-2.5 hover:bg-[#b4532c]/10 dark:hover:bg-white/10 text-xs font-bold text-[#b4532c] dark:text-[#f87171] transition" hidden>അഡ്മിൻ പാനൽ (Admin)</a>
                                     </div>
                                     <div class="border-t border-[var(--border)]/60 dark:border-white/10 pt-1">
                                         <button id="dropdown-signout-btn" class="w-full flex items-center gap-2.5 px-4 py-2.5 hover:bg-red-50 dark:hover:bg-red-950/30 text-xs font-bold text-red-600 dark:text-red-400 transition text-left cursor-pointer">ലോഗൗട്ട് (Sign Out)</button>
@@ -311,8 +311,8 @@
                                 <a href="contact.html" class="more-dropdown-item flex items-center gap-2.5 px-4 py-2 hover:bg-[#b4532c]/10 dark:hover:bg-white/10 text-xs font-bold text-[var(--text)] dark:text-white transition font-english">
                                     <span>ABOUT &amp; CONTACT</span>
                                 </a>
-                                <div class="border-t border-[var(--border)]/60 dark:border-white/10 my-1"></div>
-                                <a href="admin.html" class="more-dropdown-item flex items-center gap-2.5 px-4 py-2 hover:bg-[#b4532c]/10 dark:hover:bg-white/10 text-xs font-bold text-[#b4532c] dark:text-[#f87171] transition font-english">
+                                <div id="more-dropdown-admin-divider" class="hidden border-t border-[var(--border)]/60 dark:border-white/10 my-1" hidden></div>
+                                <a href="admin.html" id="more-dropdown-admin-link" class="hidden more-dropdown-item items-center gap-2.5 px-4 py-2 hover:bg-[#b4532c]/10 dark:hover:bg-white/10 text-xs font-bold text-[#b4532c] dark:text-[#f87171] transition font-english" hidden>
                                     <span>ADMIN PORTAL</span>
                                 </a>
                             </div>
@@ -380,7 +380,6 @@
                     </div>
                     <span id="reader-transcription-container" class="hidden text-xs font-semibold text-[#5a4b41] dark:text-[#cbd5e1] bg-black/5 dark:bg-white/5 px-3 py-1.5 rounded-full">
                     </span>
-                    <span>Date</span>
                 </div>
 
                 <!-- Compact Permanent Social Share Bar -->
@@ -431,7 +430,7 @@
                     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m0 0 5-5m-5 5-5-5"/><path d="M5 20h14"/></svg>
                     <span>Install</span>
                 </button>
-                <a href="admin.html" class="hover:text-white transition">Admin Portal</a>
+                <a href="admin.html" id="footer-admin-link" class="hidden hover:text-white transition" hidden>Admin Portal</a>
                 <a href="contact.html" class="hover:text-white transition">Contact</a>
             </div>
         </div>
@@ -508,9 +507,9 @@
                 </nav>
             </section>
 
-            <section id="drawer-admin-group" class="drawer-group hidden">
+            <section id="drawer-admin-group" class="drawer-group hidden" hidden>
                 <nav aria-label="Administration">
-                    <a href="admin.html" id="drawer-admin-link" class="drawer-link"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 20 6v5c0 5-3.4 8.4-8 10-4.6-1.6-8-5-8-10V6l8-3Z"/><path d="m9 12 2 2 4-4"/></svg><span>Admin</span></a>
+                    <a href="admin.html" id="drawer-admin-link" class="drawer-link" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 20 6v5c0 5-3.4 8.4-8 10-4.6-1.6-8-5-8-10V6l8-3Z"/><path d="m9 12 2 2 4-4"/></svg><span>Admin</span></a>
                 </nav>
             </section>
         </div>

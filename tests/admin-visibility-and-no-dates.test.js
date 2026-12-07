@@ -44,6 +44,7 @@ registerHooks({
                     export function where() { return {}; }
                     export function orderBy() { return {}; }
                     export function limit() { return {}; }
+                    export function startAfter() { return {}; }
                     export function onSnapshot() { return () => {}; }
                     export function serverTimestamp() { return null; }
                     export function getStorage() { return {}; }

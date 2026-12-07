@@ -1576,12 +1576,12 @@ body.dark-mode .text-marker {
 
 /* Card Body */
 .carousel-card-body {
-    padding: 13px 15px 15px;
+    padding: 11px 15px 12px;
     display: flex;
     flex-direction: column;
-    gap: 6px;
+    gap: 5px;
     flex: 1;
-    justify-content: space-between;
+    justify-content: flex-start;
 }
 
 .carousel-card-cat {
@@ -1594,6 +1594,7 @@ body.dark-mode .text-marker {
 }
 
 .carousel-card-title {
+    margin: 0;
     font-size: 13.5px;
     font-weight: 800;
     line-height: 1.45;
@@ -1612,11 +1613,12 @@ body.dark-mode .text-marker {
 }
 
 .carousel-card-meta {
+    margin: 0;
     font-size: 10.5px;
     color: #8c7a6b;
     font-family: 'Plus Jakarta Sans', sans-serif;
-    margin-top: 4px;
-    padding-top: 8px;
+    margin-top: auto;
+    padding-top: 7px;
     border-top: 1px solid rgba(235, 220, 203, 0.65);
 }
 
@@ -2710,6 +2712,15 @@ body.dark-mode #sidebar-drawer {
 
 #drawer-admin-group {
     margin-top: 0.35rem;
+}
+
+#drawer-admin-group[hidden],
+#drawer-admin-link[hidden],
+#footer-admin-link[hidden],
+#more-dropdown-admin-link[hidden],
+#more-dropdown-admin-divider[hidden],
+#dropdown-admin-link[hidden] {
+    display: none !important;
 }
 
 .drawer-group nav {

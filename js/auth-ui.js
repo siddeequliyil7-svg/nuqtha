@@ -11,7 +11,8 @@ import {
     verifyPhoneOtp,
     signOutUser,
     getCachedAuthUser,
-    cleanupRecaptcha
+    cleanupRecaptcha,
+    isVerifiedApprovedAdmin
 } from "./auth-system.js";
 
 import {
@@ -660,10 +661,10 @@ export function updateHeaderUserUI(user) {
             }
         }
 
-        // Admin badge & link
-        const isAdmin = user.isAdmin || user.role === "admin";
+        // Admin badge & link — strictly require verified approved admin email
+        const isVerifiedAdmin = isVerifiedApprovedAdmin(user);
         if (dropRole) {
-            if (isAdmin) {
+            if (isVerifiedAdmin) {
                 dropRole.textContent = "Admin / അഡ്മിൻ";
                 dropRole.className = "inline-block mt-1 px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider font-english bg-amber-100 dark:bg-amber-900/40 text-amber-800 dark:text-amber-300 border border-amber-300 dark:border-amber-700";
             } else {
@@ -672,16 +673,7 @@ export function updateHeaderUserUI(user) {
             }
         }
 
-        if (dropAdminLink) {
-            dropAdminLink.classList.toggle("hidden", !isAdmin);
-            dropAdminLink.classList.toggle("flex", isAdmin);
-        }
-
-        if (drawerAdminLink) {
-            drawerAdminLink.classList.toggle("hidden", !isAdmin);
-            drawerAdminLink.classList.toggle("flex", isAdmin);
-        }
-        if (drawerAdminGroup) drawerAdminGroup.classList.toggle("hidden", !isAdmin);
+        syncAdminPortalVisibility(isVerifiedAdmin, dropAdminLink);
 
     } else {
         if (signinBtn) signinBtn.classList.remove("hidden");
@@ -713,10 +705,44 @@ export function updateHeaderUserUI(user) {
         const userDropdown = document.getElementById("header-user-dropdown");
         if (userDropdown) userDropdown.classList.add("hidden");
 
-        if (drawerAdminLink) {
-            drawerAdminLink.classList.add("hidden");
-            drawerAdminLink.classList.remove("flex");
-        }
-        if (drawerAdminGroup) drawerAdminGroup.classList.add("hidden");
+        syncAdminPortalVisibility(false, dropAdminLink);
+    }
+}
+
+function syncAdminPortalVisibility(isVerifiedAdmin, dropAdminLinkEl = null) {
+    const show = Boolean(isVerifiedAdmin);
+    const dropAdmin = dropAdminLinkEl || document.getElementById("dropdown-admin-link");
+    const drawerAdminLink = document.getElementById("drawer-admin-link");
+    const drawerAdminGroup = document.getElementById("drawer-admin-group");
+    const footerAdminLink = document.getElementById("footer-admin-link");
+    const moreAdminLink = document.getElementById("more-dropdown-admin-link");
+    const moreAdminDivider = document.getElementById("more-dropdown-admin-divider");
+
+    if (dropAdmin) {
+        dropAdmin.hidden = !show;
+        dropAdmin.classList.toggle("hidden", !show);
+        dropAdmin.classList.toggle("flex", show);
+    }
+    if (drawerAdminLink) {
+        drawerAdminLink.hidden = !show;
+        drawerAdminLink.classList.toggle("hidden", !show);
+        drawerAdminLink.classList.toggle("flex", show);
+    }
+    if (drawerAdminGroup) {
+        drawerAdminGroup.hidden = !show;
+        drawerAdminGroup.classList.toggle("hidden", !show);
+    }
+    if (footerAdminLink) {
+        footerAdminLink.hidden = !show;
+        footerAdminLink.classList.toggle("hidden", !show);
+    }
+    if (moreAdminLink) {
+        moreAdminLink.hidden = !show;
+        moreAdminLink.classList.toggle("hidden", !show);
+        moreAdminLink.classList.toggle("flex", show);
+    }
+    if (moreAdminDivider) {
+        moreAdminDivider.hidden = !show;
+        moreAdminDivider.classList.toggle("hidden", !show);
     }
 }

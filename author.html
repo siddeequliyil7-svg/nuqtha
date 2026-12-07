@@ -118,7 +118,7 @@
                                 </span>
                                 <span id="dropdown-saved-count" class="text-[10px] px-2 py-0.5 rounded-full bg-amber-100 dark:bg-amber-900/40 text-amber-800 dark:text-amber-300 font-bold">0</span>
                             </button>
-                            <a id="dropdown-admin-link" href="admin.html" class="hidden flex items-center justify-between px-4 py-2.5 hover:bg-[#b4532c]/10 dark:hover:bg-white/10 text-xs font-bold text-[#b4532c] dark:text-[#f87171] transition">
+                            <a id="dropdown-admin-link" href="admin.html" class="hidden items-center justify-between px-4 py-2.5 hover:bg-[#b4532c]/10 dark:hover:bg-white/10 text-xs font-bold text-[#b4532c] dark:text-[#f87171] transition" hidden>
                                 <span class="flex items-center gap-2.5">
                                     <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z"/></svg>
                                     <span>അഡ്മിൻ പാനൽ (Admin)</span>
@@ -577,7 +577,6 @@
             }
 
             grid.innerHTML = filtered.map(art => {
-                const dateStr = art.date || formatDateSafe(art.createdAt, "Recent");
                 const cleanTitle = (art.title || "Untitled").replace(/<[^>]*>?/gm, '');
                 const storyUrl = getStoryUrl(art);
                 const isBook = ((art.type || "").toUpperCase() === "BOOK" || art.isBook === true);
@@ -607,9 +606,6 @@
                             <h3 class="text-sm sm:text-base font-extrabold line-clamp-2 leading-snug group-hover:text-[#b4532c] transition-colors">
                                 <a href="${escapeHtml(storyUrl)}" class="stretched-card-link text-inherit">${escapeHtml(cleanTitle)}</a>
                             </h3>
-                            <p class="text-xs text-[#7a6758] dark:text-[#94a3b8] font-english">
-                                📅 ${escapeHtml(dateStr)}
-                            </p>
                         </div>
                     </div>
                 </article>

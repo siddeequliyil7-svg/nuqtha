@@ -230,6 +230,21 @@ export function checkIsAdminUser(user) {
 }
 
 /**
+ * Strictly checks if a user is signed in, has a verified email, and matches an approved admin email
+ */
+export function isVerifiedApprovedAdmin(user) {
+    if (!user || !user.uid || user.emailVerified !== true) return false;
+    const email = String(user.email || "").toLowerCase().trim();
+    if (!email) return false;
+    const baseList = APPROVED_ADMIN_EMAILS.map(e => String(e || "").toLowerCase().trim());
+    if (baseList.includes(email)) return true;
+    if (typeof window !== "undefined" && Array.isArray(window.APPROVED_ADMIN_EMAILS)) {
+        return window.APPROVED_ADMIN_EMAILS.map(e => String(e || "").toLowerCase().trim()).includes(email);
+    }
+    return false;
+}
+
+/**
  * Safely persists user to localStorage with fallback
  */
 export function safeSaveAuthUser(profile) {

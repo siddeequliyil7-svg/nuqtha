@@ -374,7 +374,7 @@
                                 </span>
                                 <span id="dropdown-saved-count" class="text-[10px] px-2 py-0.5 rounded-full bg-amber-100 dark:bg-amber-900/40 text-amber-800 dark:text-amber-300 font-bold">0</span>
                             </button>
-                            <a id="dropdown-admin-link" href="/admin.html" class="hidden flex items-center justify-between px-4 py-2.5 hover:bg-[#b4532c]/10 dark:hover:bg-white/10 text-xs font-bold text-[#b4532c] dark:text-[#f87171] transition">
+                            <a id="dropdown-admin-link" href="/admin.html" class="hidden items-center justify-between px-4 py-2.5 hover:bg-[#b4532c]/10 dark:hover:bg-white/10 text-xs font-bold text-[#b4532c] dark:text-[#f87171] transition" hidden>
                                 <span class="flex items-center gap-2.5">
                                     <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z"/></svg>
                                     <span>Admin</span>
@@ -488,9 +488,6 @@
                             <div id="art-transcription-container" class="hidden flex items-center gap-2 flex-wrap text-xs font-semibold">
                                 <span class="text-[#8c7a6b] dark:text-[#a0aec0]">📝 Transcription:</span>
                                 <span id="art-transcription" class="font-bold text-[var(--text)] dark:text-slate-200 font-['Anek_Malayalam']"></span>
-                            </div>
-                            <div class="text-xs font-medium text-[#7a6758] dark:text-[#94a3b8] font-english pt-0.5">
-                                📅 <span id="art-date"></span>
                             </div>
                         </div>
                     </a>
@@ -1343,7 +1340,6 @@
             if (!lightData || !container || !isPubliclyPublished(lightData)) return;
             const title = escapeHtml(lightData.title || "NUQTHA Edition");
             const author = escapeHtml(lightData.author || "NUQTHA");
-            const date = escapeHtml(lightData.date || "");
             const intro = String(lightData.intro || "").trim().replace(/^[\s"'“‘]+|[\s"'”’]+$/g, "");
             const hasIntro = intro.replace(/[\s\p{P}\p{S}]/gu, "").length > 0;
             const coverUrl = getArticleImageUrl(lightData, "");
@@ -1402,7 +1398,7 @@
                         <div class="book-v2-copy">
                             <h1 id="book-hero-title" class="book-v2-title">${title}</h1>
                             <div class="book-v2-author-row"><span class="book-v2-avatar"><span>${authorInitial}</span></span><div><strong class="book-v2-author-name">${author}</strong><div class="book-v2-author-role">Author</div></div></div>
-                            <div class="book-v2-meta">${date ? `<span>${date}</span><span class="book-v2-meta-dot" aria-hidden="true"></span>` : ""}<span>${Math.max(0, Number(lightData.chapterCount) || 0)} Chapters</span></div>
+                            <div class="book-v2-meta"><span>${Math.max(0, Number(lightData.chapterCount) || 0)} Chapters</span></div>
                             ${introMarkup}
                         </div>
                     </div>
@@ -3061,7 +3057,6 @@
             const rawIntro = String(book.introduction || book.intro || book.excerpt || "").trim()
                 .replace(/^[\s"'“‘]+|[\s"'”’]+$/g, "");
             const hasIntro = rawIntro.replace(/[\s\p{P}\p{S}]/gu, "").length > 0;
-            const dateStr = typeof book.date === "string" ? book.date.trim() : (book.date ? formatDateSafe(book.date) : "");
             const chapterCount = countBookChapters(book, attachedArticles);
             const coverUrl = getArticleImageUrl(book, "");
             const hasCoverSource = Boolean(coverUrl);
@@ -3172,7 +3167,6 @@
                                     </div>
 
                                     <div class="book-v2-meta">
-                                        ${dateStr ? `<span>${dateStr}</span><span class="book-v2-meta-dot" aria-hidden="true"></span>` : ''}
                                         <span>${chapterCount} Chapters</span>
                                     </div>
                                 </header>
@@ -3500,7 +3494,7 @@
                         ${b.title}
                     </h5>
                     <span class="text-[10px] text-[#8c7a6b] dark:text-[#94a3b8] font-english pt-1">
-                        ${b.volume ? 'Vol ' + b.volume : 'Edition'} &bull; ${b.date || 'Recent'}
+                        ${b.volume ? 'Vol ' + b.volume : 'Edition'}
                     </span>
                 </a>
             `;
@@ -3642,16 +3636,6 @@
                     transContainer.classList.add('hidden');
                 }
             }
-
-            let dateStr = article.date || "";
-            if (!dateStr) {
-                try {
-                    const ms = parseTimestampMillis(article.createdAt);
-                    if (ms) dateStr = new Date(ms).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
-                } catch(e) {}
-            }
-            const dateEl = document.getElementById('art-date');
-            if (dateEl) dateEl.textContent = dateStr || "Recent";
 
             const articleImageEl = document.getElementById('art-image');
             const articleImageWrapper = document.getElementById('art-image-wrapper');
@@ -4163,7 +4147,6 @@
                 const itemImg = getArticleImageUrl(item, "");
                 const itemImageMarkup = buildDeferredImageMarkup(item, itemImg, cleanTitle, "w-full h-full object-cover group-hover:scale-105 transition-transform duration-500", 400, 300);
                 const author = escapeHtml(item.author || "NUQTHA");
-                const date = escapeHtml(item.date || "Recent");
                 return `
                     <article class="related-card group">
                         <a href="${getStoryUrl(item)}" class="related-img-link" aria-label="${cleanTitle}">
@@ -4180,7 +4163,6 @@
                             ${cleanExcerpt ? `<p class="text-xs sm:text-sm text-[#5a4b41] dark:text-[#cbd5e1] line-clamp-2 leading-relaxed">${cleanExcerpt}</p>` : ''}
                             <div class="related-card-meta">
                                 <span class="font-bold text-[var(--text)] dark:text-white">${author}</span>
-                                <time>${date}</time>
                             </div>
                         </div>
                     </article>
