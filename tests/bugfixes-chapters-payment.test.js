@@ -171,7 +171,7 @@ async function runTests() {
                 const u = String(url);
                 if (u.includes("identitytoolkit.googleapis.com/v1/accounts:lookup")) {
                     return new Response(JSON.stringify({
-                        users: [{ localId: "uid_bob_42", email: "bob@example.com", displayName: "Bob" }]
+                        users: [{ localId: "uid_bob_42", email: "bob@example.com", emailVerified: true, displayName: "Bob" }]
                     }), { status: 200, headers: { "Content-Type": "application/json" } });
                 }
                 if (u.includes("/documents/books/") || u.includes("/documents/articles/")) {

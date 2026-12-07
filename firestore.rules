@@ -34,7 +34,7 @@ service cloud.firestore {
 
     function isAllowedUserClientKeys(keys) {
       return keys.hasOnly([
-        'uid', 'displayName', 'name', 'email', 'phoneNumber',
+        'uid', 'displayName', 'name', 'username', 'email', 'phoneNumber',
         'photoURL', 'avatar', 'bio', 'provider', 'providerId',
         'role', 'createdAt', 'updatedAt', 'lastLogin', 'lastLoginAt',
         'lastActive', 'loginCount', 'lastDevice',
@@ -46,6 +46,7 @@ service cloud.firestore {
       return (!data.keys().hasAny(['uid']) || (data.uid is string && data.uid == request.auth.uid))
         && (!data.keys().hasAny(['displayName']) || (data.displayName is string && data.displayName.size() <= 150))
         && (!data.keys().hasAny(['name']) || (data.name is string && data.name.size() <= 150))
+        && (!data.keys().hasAny(['username']) || (data.username is string && data.username.matches('^[a-z0-9_.]{3,20}$')))
         && (!data.keys().hasAny(['email']) || (data.email is string && data.email.size() <= 200))
         && (!data.keys().hasAny(['phoneNumber']) || (data.phoneNumber is string && data.phoneNumber.size() <= 40))
         && (!data.keys().hasAny(['photoURL']) || (data.photoURL is string && data.photoURL.size() <= 200000))
@@ -125,6 +126,11 @@ service cloud.firestore {
           && isAllowedUserClientKeys(incoming().diff(existing()).affectedKeys())
           && hasValidUserClientFieldTypes(incoming())
           && (
+            existing().keys().hasAny(['username'])
+              ? incoming().username == existing().username
+              : (!incoming().keys().hasAny(['username']) || (incoming().username is string && incoming().username.matches('^[a-z0-9_.]{3,20}$')))
+          )
+          && (
             existing().keys().hasAny(['role'])
               ? incoming().role == existing().role
               : (!incoming().keys().hasAny(['role']) || incoming().role == 'reader')
@@ -148,6 +154,18 @@ service cloud.firestore {
         );
 
       allow delete: if isApprovedAdmin();
+    }
+
+    match /usernames/{username} {
+      allow get: if true;
+      allow list: if isApprovedAdmin();
+      allow create: if request.auth != null
+        && username.matches('^[a-z0-9_.]{3,20}$')
+        && incoming().keys().hasOnly(['uid', 'createdAt'])
+        && incoming().uid is string
+        && incoming().uid == request.auth.uid
+        && (!incoming().keys().hasAny(['createdAt']) || incoming().createdAt == request.time);
+      allow update, delete: if false;
     }
 
     match /reading_history/{entryId} {

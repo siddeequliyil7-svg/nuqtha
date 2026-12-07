@@ -77,28 +77,30 @@ console.log("==================================================");
         "article.html must register service worker and initialize PWA install handler");
     assert.ok(!articleHtml.includes("Download APK") && !articleHtml.includes('href="${apkUrl}"'),
         "article.html must NOT link or prompt users to download an APK");
-    assert.ok(articleHtml.includes("inline-install-btn") && articleHtml.includes("inline-pay-btn"),
-        "article.html inline paywall must preserve Pay with UPI while offering PWA Install");
+    assert.ok(!articleHtml.includes("inline-install-btn") && articleHtml.includes("inline-pay-btn"),
+        "article.html inline paywall must show ONE purchase CTA without old inline install steps");
     console.log("  [OK] All HTML entry points wire manifest, icons, SW, and early prompt capture.");
 }
 
-// 4. Paywall service & install.js: APK flow replaced by PWA Install flow, Razorpay untouched
+// 4. Paywall service & install.js: APK & manual browser instructions removed, one-tap native install & Razorpay intact
 {
     const paywallJs = fs.readFileSync("js/paywall-service.js", "utf8");
     assert.ok(!paywallJs.includes("Download APK"), "paywall-service.js must not mention Download APK");
     assert.ok(!paywallJs.includes("Unknown Sources"), "paywall-service.js must not mention Android Unknown Sources");
     assert.ok(!paywallJs.includes("Install Unknown Apps"), "paywall-service.js must not mention Install Unknown Apps");
     assert.ok(!paywallJs.includes('id="pw-apk-download-btn"'), "paywall-service.js must remove APK download button");
-    assert.ok(paywallJs.includes('id="pw-pwa-install-btn"') && paywallJs.includes(">Install<"),
-        "paywall-service.js must render clean PWA Install button");
-    assert.ok(paywallJs.includes("pw-install-instructions") && paywallJs.includes("Add to Home Screen"),
-        "paywall-service.js must include Add to Home Screen fallback instructions");
+    assert.ok(!paywallJs.includes("pw-install-instructions") && !paywallJs.includes("Add to Home Screen"),
+        "paywall-service.js must NOT include manual Add to Home Screen instructions");
     assert.ok(paywallJs.includes("triggerRazorpayPayment") && paywallJs.includes('id="pw-pay-now-btn"'),
         "paywall-service.js must preserve Razorpay checkout flow untouched");
 
     const installJs = fs.readFileSync("src/install.js", "utf8");
     assert.ok(installJs.includes("event?.preventDefault") && installJs.includes('scope: "/"'),
         "src/install.js must call preventDefault on beforeinstallprompt and register SW at '/'");
+    assert.ok(installJs.includes("ആപ്പായി ഇൻസ്റ്റാൾ ചെയ്യൂ") && installJs.includes("ഇൻസ്റ്റാൾ") && installJs.includes("പിന്നീട്"),
+        "src/install.js must render the optional Malayalam post-auth install card");
+    assert.ok(!installJs.includes("browser menu") && !installJs.includes("Add to Home screen") && !installJs.includes("Add to Home Screen"),
+        "src/install.js must NOT include manual browser menu or Add to Home screen instruction steps");
 
     const vercel = JSON.parse(fs.readFileSync("vercel.json", "utf8"));
     const manifestHeaderRule = vercel.headers?.find((h) => h.source === "/manifest.webmanifest");

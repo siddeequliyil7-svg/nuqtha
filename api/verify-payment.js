@@ -54,6 +54,12 @@ export default async function handler(req, res) {
         }
 
         const authUser = await verifyFirebaseIdToken(req);
+        if (authUser.emailVerified !== true && authUser.email_verified !== true) {
+            return res.status(403).json({
+                error: "പെയ്‌മെന്റ് സ്ഥിരീകരിക്കുന്നതിന് മുമ്പ് ദയവായി നിങ്ങളുടെ ഇമെയിൽ വെരിഫൈ ചെയ്യൂ.",
+                code: "EMAIL_NOT_VERIFIED"
+            });
+        }
 
         const body = await parseJsonRequestBody(req);
         const cleanPaymentId = sanitizeServerString(body.paymentId, 100);

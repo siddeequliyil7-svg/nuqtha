@@ -9,6 +9,7 @@
 
 import {
     applyApiSecurityHeaders,
+    FIRESTORE_PROJECT_ID,
     getServiceAccountAccessToken,
     parseJsonRequestBody,
     resolveBookForCheckout,
@@ -34,6 +35,12 @@ export default async function handler(req, res) {
         const authUser = await verifyFirebaseIdToken(req);
         if (!authUser || !authUser.uid) {
             return res.status(401).json({ error: "Authentication required." });
+        }
+        if (authUser.emailVerified !== true && authUser.email_verified !== true) {
+            return res.status(403).json({
+                error: "അധ്യായം വായിക്കാൻ ദയവായി നിങ്ങളുടെ ഇമെയിൽ വെരിഫൈ ചെയ്യൂ.",
+                code: "EMAIL_NOT_VERIFIED"
+            });
         }
 
         const body = await parseJsonRequestBody(req);
@@ -72,7 +79,7 @@ export default async function handler(req, res) {
             const docId = `${cleanUid}__${cleanBookId}`;
 
             try {
-                const projectId = process.env.VITE_FIREBASE_PROJECT_ID || process.env.FIREBASE_PROJECT_ID || "nuqtha-app";
+                const projectId = FIRESTORE_PROJECT_ID;
                 const token = serviceToken || authUser.idToken;
                 const firestoreRes = await fetch(`https://firestore.googleapis.com/v1/projects/${projectId}/databases/(default)/documents/purchases/${docId}`, {
                     method: "GET",
@@ -105,7 +112,7 @@ export default async function handler(req, res) {
         let chapterDate = "";
 
         try {
-            const projectId = process.env.VITE_FIREBASE_PROJECT_ID || process.env.FIREBASE_PROJECT_ID || "nuqtha-app";
+            const projectId = FIRESTORE_PROJECT_ID;
             const token = serviceToken || authUser.idToken;
             
             // Try fetching chapter by ID or slug from articles/books collection

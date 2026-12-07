@@ -1,17 +1,25 @@
 /**
- * NUQTHA Modern Auth Modal & Header UI Manager
- * Risala Update Style SIGN IN pill, 3-tab Modal (Google, Phone OTP, Email), and Reader Profile
+ * NUQTHA Reader Auth Bottom Sheet & Header UI Manager
+ * - Reader login: Username (default) or Email + Password, Signup with atomic unique Username,
+ *   Malayalam email verification, password reset, and single-device session enforcement.
+ * - Zero Google/Phone OTP for readers (Admin login stays on /admin.html).
+ * - Strict header UI and Admin Portal visibility preservation.
  */
 
 import {
     initAuthStateListener,
     ensureAuthInitialized,
-    signInWithGoogle,
-    sendPhoneOtp,
-    verifyPhoneOtp,
+    signInReader,
+    registerReaderAccount,
+    checkUsernameAvailable,
+    sendReaderPasswordReset,
+    resendVerificationEmailForCurrentUser,
+    reloadCurrentUserVerification,
+    evaluatePasswordStrength,
+    getFriendlyMalayalamAuthError,
+    validateUsernameFormat,
     signOutUser,
     getCachedAuthUser,
-    cleanupRecaptcha,
     isVerifiedApprovedAdmin
 } from "./auth-system.js";
 
@@ -28,145 +36,685 @@ export {
     closeProfileDashboard
 };
 
-let resendTimerInterval = null;
-let resendSecondsRemaining = 0;
-let pendingPhoneNumber = "";
+let modalAuthSuccessCallback = null;
+let authModalUiState = null;
+
+function escapeAttr(val) {
+    return String(val || "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;")
+        .replace(/'/g, "&#39;");
+}
+
+function buildEyeIconSvg(visible = false) {
+    if (visible) {
+        return `<svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M3 3l18 18M10.584 10.587a2 2 0 002.828 2.83M9.363 5.365A9.466 9.466 0 0112 5c4.478 0 8.268 2.943 9.542 7a9.956 9.956 0 01-1.563 3.029m-2.14 2.14A9.455 9.455 0 0112 19c-4.478 0-8.268-2.943-9.542-7a9.97 9.97 0 012.71-4.362"/></svg>`;
+    }
+    return `<svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z"/><path stroke-linecap="round" stroke-linejoin="round" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"/></svg>`;
+}
 
 /**
- * Injects modal HTML into DOM if not present
+ * Generates accessible Malayalam Reader Auth markup (Login / Signup / Reset / Email Verification)
+ * Can be rendered inside the universal auth modal OR embedded inside the book purchase bottom sheet.
+ */
+export function buildReaderAuthMarkup(prefix = "reader", options = {}) {
+    const p = escapeAttr(prefix);
+    const heading = escapeAttr(options.heading || "NUQTHA പ്രവേശനം");
+    const subheading = escapeAttr(options.subheading || "തുടരാൻ ലോഗിൻ ചെയ്യുക അല്ലെങ്കിൽ പുതിയ അക്കൗണ്ട് തുറക്കുക");
+
+    return `
+        <div class="space-y-4" data-auth-root="${p}">
+            <div class="text-center space-y-1">
+                <h3 data-role="auth-heading" class="text-lg sm:text-xl font-black text-[#1e1b18] dark:text-white leading-tight font-['Anek_Malayalam']">
+                    ${heading}
+                </h3>
+                <p data-role="auth-subheading" class="text-xs text-[#6f5d53] dark:text-slate-400 font-['Noto_Sans_Malayalam']">
+                    ${subheading}
+                </p>
+            </div>
+
+            <!-- Tabs: Login & Signup -->
+            <div data-role="auth-tabs" class="grid grid-cols-2 gap-1 p-1 bg-black/5 dark:bg-white/5 rounded-2xl text-xs font-bold font-['Noto_Sans_Malayalam']" role="tablist">
+                <button type="button" role="tab" aria-selected="true" class="auth-tab-btn min-h-[44px] py-2.5 px-3 rounded-xl transition active bg-white dark:bg-[#1a1e2e] shadow-xs text-[#b4532c] dark:text-amber-400 cursor-pointer" data-auth-tab="login">
+                    ലോഗിൻ
+                </button>
+                <button type="button" role="tab" aria-selected="false" class="auth-tab-btn min-h-[44px] py-2.5 px-3 rounded-xl transition text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white cursor-pointer" data-auth-tab="signup">
+                    പുതിയ അക്കൗണ്ട്
+                </button>
+            </div>
+
+            <!-- Error & Status Banners -->
+            <div id="${p}-auth-error" class="hidden p-3 rounded-xl bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900/60 text-red-700 dark:text-red-300 text-xs font-['Noto_Sans_Malayalam']" role="alert"></div>
+            <div id="${p}-auth-info" class="hidden p-3 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-900/60 text-emerald-800 dark:text-emerald-300 text-xs font-['Noto_Sans_Malayalam']" role="status"></div>
+
+            <!-- ════ TAB 1: LOGIN ════ -->
+            <form id="${p}-login-form" class="auth-pane space-y-3.5" data-auth-pane="login" novalidate>
+                <div class="space-y-1">
+                    <div class="flex items-center justify-between gap-2">
+                        <label for="${p}-login-identifier" class="block text-xs font-bold text-[#3f342d] dark:text-slate-200 font-['Noto_Sans_Malayalam']">
+                            ഉപയോക്തൃനാമം
+                        </label>
+                        <span class="text-[11px] text-[#7c6a5d] dark:text-slate-400 font-['Noto_Sans_Malayalam']">
+                            അല്ലെങ്കിൽ ഇമെയിൽ
+                        </span>
+                    </div>
+                    <input
+                        id="${p}-login-identifier"
+                        name="username"
+                        type="text"
+                        autocomplete="username"
+                        autocapitalize="none"
+                        spellcheck="false"
+                        required
+                        placeholder="ഉദാ: salman_k അല്ലെങ്കിൽ email@example.com"
+                        class="w-full min-h-[44px] px-4 py-2.5 rounded-2xl border border-[#ebdccb] dark:border-white/15 bg-white dark:bg-[#1a1e2e] text-sm font-medium text-[#1e1b18] dark:text-white outline-none focus:border-[#b4532c] dark:focus:border-amber-400 transition"
+                    >
+                </div>
+
+                <div class="space-y-1">
+                    <label for="${p}-login-password" class="block text-xs font-bold text-[#3f342d] dark:text-slate-200 font-['Noto_Sans_Malayalam']">
+                        പാസ്‌വേഡ്
+                    </label>
+                    <div class="relative flex items-center">
+                        <input
+                            id="${p}-login-password"
+                            name="password"
+                            type="password"
+                            autocomplete="current-password"
+                            required
+                            placeholder="നിങ്ങളുടെ പാസ്‌വേഡ്"
+                            class="w-full min-h-[44px] pl-4 pr-12 py-2.5 rounded-2xl border border-[#ebdccb] dark:border-white/15 bg-white dark:bg-[#1a1e2e] text-sm font-medium text-[#1e1b18] dark:text-white outline-none focus:border-[#b4532c] dark:focus:border-amber-400 transition"
+                        >
+                        <button
+                            type="button"
+                            class="password-toggle-btn absolute right-1 top-1/2 -translate-y-1/2 min-w-[44px] min-h-[44px] flex items-center justify-center text-[#705e50] dark:text-slate-400 hover:text-[#b4532c] cursor-pointer"
+                            data-target="${p}-login-password"
+                            aria-label="പാസ്‌വേഡ് കാണിക്കുക"
+                            aria-pressed="false"
+                        >
+                            ${buildEyeIconSvg(false)}
+                        </button>
+                    </div>
+                </div>
+
+                <div class="flex justify-end">
+                    <button type="button" id="${p}-forgot-btn" class="min-h-[44px] px-2 text-xs font-bold text-[#b4532c] dark:text-amber-400 hover:underline font-['Noto_Sans_Malayalam'] cursor-pointer">
+                        പാസ്‌വേഡ് മറന്നോ?
+                    </button>
+                </div>
+
+                <button type="submit" id="${p}-login-submit-btn" class="w-full min-h-[48px] py-3 px-5 rounded-2xl bg-[#b4532c] hover:bg-[#923e1b] text-white font-bold text-sm font-['Noto_Sans_Malayalam'] shadow-lg shadow-[#b4532c]/25 transition flex items-center justify-center gap-2 cursor-pointer">
+                    ലോഗിൻ ചെയ്യൂ
+                </button>
+            </form>
+
+            <!-- ════ TAB 2: SIGNUP ════ -->
+            <form id="${p}-signup-form" class="auth-pane hidden space-y-3" data-auth-pane="signup" novalidate>
+                <div class="space-y-1">
+                    <label for="${p}-signup-name" class="block text-xs font-bold text-[#3f342d] dark:text-slate-200 font-['Noto_Sans_Malayalam']">
+                        പേര്
+                    </label>
+                    <input
+                        id="${p}-signup-name"
+                        name="name"
+                        type="text"
+                        autocomplete="name"
+                        required
+                        placeholder="നിങ്ങളുടെ പൂർണ്ണ പേര്"
+                        class="w-full min-h-[44px] px-4 py-2.5 rounded-2xl border border-[#ebdccb] dark:border-white/15 bg-white dark:bg-[#1a1e2e] text-sm font-medium text-[#1e1b18] dark:text-white outline-none focus:border-[#b4532c] dark:focus:border-amber-400 transition"
+                    >
+                </div>
+
+                <div class="space-y-1">
+                    <label for="${p}-signup-username" class="block text-xs font-bold text-[#3f342d] dark:text-slate-200 font-['Noto_Sans_Malayalam']">
+                        ഉപയോക്തൃനാമം
+                    </label>
+                    <input
+                        id="${p}-signup-username"
+                        name="username"
+                        type="text"
+                        autocomplete="username"
+                        autocapitalize="none"
+                        spellcheck="false"
+                        maxlength="20"
+                        required
+                        placeholder="3-20 അക്ഷരങ്ങൾ (a-z, 0-9, _, .)"
+                        class="w-full min-h-[44px] px-4 py-2.5 rounded-2xl border border-[#ebdccb] dark:border-white/15 bg-white dark:bg-[#1a1e2e] text-sm font-medium text-[#1e1b18] dark:text-white outline-none focus:border-[#b4532c] dark:focus:border-amber-400 transition"
+                    >
+                    <p id="${p}-username-status" class="text-[11px] text-[#7c6a5d] dark:text-slate-400 font-['Noto_Sans_Malayalam'] min-h-[16px]"></p>
+                </div>
+
+                <div class="space-y-1">
+                    <label for="${p}-signup-email" class="block text-xs font-bold text-[#3f342d] dark:text-slate-200 font-['Noto_Sans_Malayalam']">
+                        ഇമെയിൽ
+                    </label>
+                    <input
+                        id="${p}-signup-email"
+                        name="email"
+                        type="email"
+                        autocomplete="email"
+                        inputmode="email"
+                        required
+                        placeholder="email@example.com"
+                        class="w-full min-h-[44px] px-4 py-2.5 rounded-2xl border border-[#ebdccb] dark:border-white/15 bg-white dark:bg-[#1a1e2e] text-sm font-medium text-[#1e1b18] dark:text-white outline-none focus:border-[#b4532c] dark:focus:border-amber-400 transition"
+                    >
+                </div>
+
+                <div class="space-y-1">
+                    <label for="${p}-signup-password" class="block text-xs font-bold text-[#3f342d] dark:text-slate-200 font-['Noto_Sans_Malayalam']">
+                        പാസ്‌വേഡ്
+                    </label>
+                    <div class="relative flex items-center">
+                        <input
+                            id="${p}-signup-password"
+                            name="new-password"
+                            type="password"
+                            autocomplete="new-password"
+                            minlength="8"
+                            required
+                            placeholder="കുറഞ്ഞത് 8 അക്ഷരങ്ങൾ"
+                            class="w-full min-h-[44px] pl-4 pr-12 py-2.5 rounded-2xl border border-[#ebdccb] dark:border-white/15 bg-white dark:bg-[#1a1e2e] text-sm font-medium text-[#1e1b18] dark:text-white outline-none focus:border-[#b4532c] dark:focus:border-amber-400 transition"
+                        >
+                        <button
+                            type="button"
+                            class="password-toggle-btn absolute right-1 top-1/2 -translate-y-1/2 min-w-[44px] min-h-[44px] flex items-center justify-center text-[#705e50] dark:text-slate-400 hover:text-[#b4532c] cursor-pointer"
+                            data-target="${p}-signup-password"
+                            aria-label="പാസ്‌വേഡ് കാണിക്കുക"
+                            aria-pressed="false"
+                        >
+                            ${buildEyeIconSvg(false)}
+                        </button>
+                    </div>
+                    <p id="${p}-password-strength" class="text-[11px] text-[#7c6a5d] dark:text-slate-400 font-['Noto_Sans_Malayalam'] min-h-[16px]">കുറഞ്ഞത് 8 അക്ഷരങ്ങൾ വേണം</p>
+                </div>
+
+                <button type="submit" id="${p}-signup-submit-btn" class="w-full min-h-[48px] py-3 px-5 rounded-2xl bg-[#b4532c] hover:bg-[#923e1b] text-white font-bold text-sm font-['Noto_Sans_Malayalam'] shadow-lg shadow-[#b4532c]/25 transition flex items-center justify-center gap-2 cursor-pointer">
+                    പുതിയ അക്കൗണ്ട് തുറക്കൂ
+                </button>
+            </form>
+
+            <!-- ════ PASSWORD RESET PANEL ════ -->
+            <form id="${p}-reset-form" class="auth-pane hidden space-y-3.5" data-auth-pane="reset" novalidate>
+                <p class="text-xs text-[#6f5d53] dark:text-slate-300 font-['Noto_Sans_Malayalam'] leading-relaxed">
+                    നിങ്ങളുടെ ഉപയോക്തൃനാമം അല്ലെങ്കിൽ ഇമെയിൽ നൽകുക. പാസ്‌വേഡ് പുനഃക്രമീകരിക്കാനുള്ള ലിങ്ക് ഇമെയിലിലേക്ക് അയക്കുന്നതാണ്.
+                </p>
+                <div class="space-y-1">
+                    <label for="${p}-reset-identifier" class="block text-xs font-bold text-[#3f342d] dark:text-slate-200 font-['Noto_Sans_Malayalam']">
+                        ഉപയോക്തൃനാമം അല്ലെങ്കിൽ ഇമെയിൽ
+                    </label>
+                    <input
+                        id="${p}-reset-identifier"
+                        name="username"
+                        type="text"
+                        autocomplete="username"
+                        autocapitalize="none"
+                        required
+                        placeholder="ഉപയോക്തൃനാമം അല്ലെങ്കിൽ ഇമെയിൽ"
+                        class="w-full min-h-[44px] px-4 py-2.5 rounded-2xl border border-[#ebdccb] dark:border-white/15 bg-white dark:bg-[#1a1e2e] text-sm font-medium text-[#1e1b18] dark:text-white outline-none focus:border-[#b4532c] dark:focus:border-amber-400 transition"
+                    >
+                </div>
+                <button type="submit" id="${p}-reset-submit-btn" class="w-full min-h-[48px] py-3 px-5 rounded-2xl bg-[#b4532c] hover:bg-[#923e1b] text-white font-bold text-sm font-['Noto_Sans_Malayalam'] shadow-md transition cursor-pointer">
+                    റീസെറ്റ് ലിങ്ക് അയക്കൂ
+                </button>
+                <button type="button" id="${p}-reset-back-btn" class="w-full min-h-[44px] py-2 text-xs font-bold text-[#6f5d53] dark:text-slate-300 hover:text-[#b4532c] font-['Noto_Sans_Malayalam'] cursor-pointer">
+                    ← ലോഗിനിലേക്ക് മടങ്ങുക
+                </button>
+            </form>
+
+            <!-- ════ EMAIL VERIFICATION SCREEN ════ -->
+            <div id="${p}-verify-pane" class="auth-pane hidden space-y-4 text-center" data-auth-pane="verify">
+                <div class="w-12 h-12 mx-auto rounded-2xl bg-amber-100 dark:bg-amber-900/40 text-amber-700 dark:text-amber-300 flex items-center justify-center text-2xl">
+                    ✉️
+                </div>
+                <div class="space-y-1.5">
+                    <h4 class="text-base sm:text-lg font-black text-[#1e1b18] dark:text-white font-['Anek_Malayalam']">
+                        ഇമെയിൽ വെരിഫൈ ചെയ്യൂ
+                    </h4>
+                    <p class="text-xs text-[#6f5d53] dark:text-slate-300 font-['Noto_Sans_Malayalam'] leading-relaxed">
+                        <strong id="${p}-verify-email-label" class="font-english"></strong> എന്ന ഇമെയിലിലേക്ക് അയച്ച വെരിഫിക്കേഷൻ ലിങ്കിൽ ക്ലിക്ക് ചെയ്യുക. ഇൻബോക്സിൽ കണ്ടില്ലെങ്കിൽ സ്പാം ഫോൾഡറും പരിശോധിക്കുക.
+                    </p>
+                </div>
+                <div class="space-y-2.5 pt-1">
+                    <button type="button" id="${p}-verify-check-btn" class="w-full min-h-[48px] py-3 px-5 rounded-2xl bg-[#b4532c] hover:bg-[#923e1b] text-white font-bold text-sm font-['Noto_Sans_Malayalam'] shadow-lg shadow-[#b4532c]/25 transition cursor-pointer">
+                        ഞാൻ വെരിഫൈ ചെയ്തു
+                    </button>
+                    <button type="button" id="${p}-verify-resend-btn" class="w-full min-h-[44px] py-2.5 px-4 rounded-2xl border border-[#ebdccb] dark:border-white/15 bg-white dark:bg-[#1a1e2e] text-xs font-bold text-[#3f342d] dark:text-slate-200 hover:border-[#b4532c] font-['Noto_Sans_Malayalam'] transition cursor-pointer">
+                        വെരിഫിക്കേഷൻ ഇമെയിൽ വീണ്ടും അയക്കൂ
+                    </button>
+                    <button type="button" id="${p}-verify-signout-btn" class="w-full min-h-[44px] py-2 text-xs font-semibold text-[#7c6a5d] dark:text-slate-400 hover:text-red-600 font-['Noto_Sans_Malayalam'] cursor-pointer">
+                        മറ്റൊരു അക്കൗണ്ടിൽ ലോഗിൻ ചെയ്യൂ
+                    </button>
+                </div>
+            </div>
+        </div>
+    `;
+}
+
+/**
+ * Attaches complete interactive handlers to a mounted Reader Auth UI tree.
+ */
+export function bindReaderAuthInteractions(rootEl, prefix = "reader", options = {}) {
+    if (!rootEl) return null;
+    const p = String(prefix);
+    const onAuthenticated = typeof options.onAuthenticated === "function" ? options.onAuthenticated : () => {};
+
+    const tabsContainer = rootEl.querySelector('[data-role="auth-tabs"]');
+    const tabButtons = Array.from(rootEl.querySelectorAll(".auth-tab-btn"));
+    const panes = Array.from(rootEl.querySelectorAll(".auth-pane"));
+    const errorBox = rootEl.querySelector(`#${p}-auth-error`);
+    const infoBox = rootEl.querySelector(`#${p}-auth-info`);
+
+    const loginForm = rootEl.querySelector(`#${p}-login-form`);
+    const loginIdentifierInput = rootEl.querySelector(`#${p}-login-identifier`);
+    const loginPasswordInput = rootEl.querySelector(`#${p}-login-password`);
+    const loginSubmitBtn = rootEl.querySelector(`#${p}-login-submit-btn`);
+    const forgotBtn = rootEl.querySelector(`#${p}-forgot-btn`);
+
+    const signupForm = rootEl.querySelector(`#${p}-signup-form`);
+    const signupNameInput = rootEl.querySelector(`#${p}-signup-name`);
+    const signupUsernameInput = rootEl.querySelector(`#${p}-signup-username`);
+    const usernameStatusEl = rootEl.querySelector(`#${p}-username-status`);
+    const signupEmailInput = rootEl.querySelector(`#${p}-signup-email`);
+    const signupPasswordInput = rootEl.querySelector(`#${p}-signup-password`);
+    const passwordStrengthEl = rootEl.querySelector(`#${p}-password-strength`);
+    const signupSubmitBtn = rootEl.querySelector(`#${p}-signup-submit-btn`);
+
+    const resetForm = rootEl.querySelector(`#${p}-reset-form`);
+    const resetIdentifierInput = rootEl.querySelector(`#${p}-reset-identifier`);
+    const resetSubmitBtn = rootEl.querySelector(`#${p}-reset-submit-btn`);
+    const resetBackBtn = rootEl.querySelector(`#${p}-reset-back-btn`);
+
+    const verifyPane = rootEl.querySelector(`#${p}-verify-pane`);
+    const verifyEmailLabel = rootEl.querySelector(`#${p}-verify-email-label`);
+    const verifyCheckBtn = rootEl.querySelector(`#${p}-verify-check-btn`);
+    const verifyResendBtn = rootEl.querySelector(`#${p}-verify-resend-btn`);
+    const verifySignoutBtn = rootEl.querySelector(`#${p}-verify-signout-btn`);
+
+    let usernameDebounceTimer = null;
+    let lastCheckedUsername = "";
+    let lastUsernameAvailable = false;
+
+    const clearMessages = () => {
+        if (errorBox) {
+            errorBox.textContent = "";
+            errorBox.classList.add("hidden");
+        }
+        if (infoBox) {
+            infoBox.textContent = "";
+            infoBox.classList.add("hidden");
+        }
+    };
+
+    const showError = (msg) => {
+        if (infoBox) infoBox.classList.add("hidden");
+        if (errorBox) {
+            errorBox.textContent = msg;
+            errorBox.classList.remove("hidden");
+        }
+    };
+
+    const showInfo = (msg) => {
+        if (errorBox) errorBox.classList.add("hidden");
+        if (infoBox) {
+            infoBox.textContent = msg;
+            infoBox.classList.remove("hidden");
+        }
+    };
+
+    const switchView = (viewName) => {
+        const cleanView = ["login", "signup", "reset", "verify"].includes(viewName) ? viewName : "login";
+        clearMessages();
+
+        if (tabsContainer) {
+            tabsContainer.classList.toggle("hidden", cleanView === "reset" || cleanView === "verify");
+        }
+
+        tabButtons.forEach((btn) => {
+            const isMatch = btn.dataset.authTab === cleanView;
+            btn.setAttribute("aria-selected", isMatch ? "true" : "false");
+            btn.classList.toggle("active", isMatch);
+            btn.classList.toggle("bg-white", isMatch);
+            btn.classList.toggle("dark:bg-[#1a1e2e]", isMatch);
+            btn.classList.toggle("shadow-xs", isMatch);
+            btn.classList.toggle("text-[#b4532c]", isMatch);
+            btn.classList.toggle("dark:text-amber-400", isMatch);
+            btn.classList.toggle("text-slate-600", !isMatch);
+            btn.classList.toggle("dark:text-slate-400", !isMatch);
+        });
+
+        panes.forEach((pane) => {
+            pane.classList.toggle("hidden", pane.dataset.authPane !== cleanView);
+        });
+
+        if (cleanView === "verify" && verifyEmailLabel) {
+            const cached = getCachedAuthUser();
+            verifyEmailLabel.textContent = cached?.email || "";
+        }
+    };
+
+    // Tab clicks
+    tabButtons.forEach((btn) => {
+        btn.addEventListener("click", () => {
+            switchView(btn.dataset.authTab || "login");
+        });
+    });
+
+    // Show/hide password toggles
+    rootEl.querySelectorAll(".password-toggle-btn").forEach((toggleBtn) => {
+        toggleBtn.addEventListener("click", () => {
+            const targetId = toggleBtn.getAttribute("data-target");
+            const input = targetId ? rootEl.querySelector(`#${targetId}`) : null;
+            if (!input) return;
+            const willShow = input.type === "password";
+            input.type = willShow ? "text" : "password";
+            toggleBtn.setAttribute("aria-pressed", willShow ? "true" : "false");
+            toggleBtn.setAttribute("aria-label", willShow ? "പാസ്‌വേഡ് മറയ്ക്കുക" : "പാസ്‌വേഡ് കാണിക്കുക");
+            toggleBtn.innerHTML = buildEyeIconSvg(willShow);
+        });
+    });
+
+    // Instant username availability check
+    if (signupUsernameInput && usernameStatusEl) {
+        signupUsernameInput.addEventListener("input", () => {
+            const clean = signupUsernameInput.value.toLowerCase().replace(/[^a-z0-9_.]/g, "");
+            if (signupUsernameInput.value !== clean) {
+                signupUsernameInput.value = clean;
+            }
+            clearTimeout(usernameDebounceTimer);
+            lastUsernameAvailable = false;
+
+            if (!clean) {
+                usernameStatusEl.textContent = "";
+                usernameStatusEl.className = "text-[11px] text-[#7c6a5d] dark:text-slate-400 font-['Noto_Sans_Malayalam'] min-h-[16px]";
+                return;
+            }
+
+            const formatCheck = validateUsernameFormat(clean);
+            if (!formatCheck.valid) {
+                usernameStatusEl.textContent = formatCheck.error;
+                usernameStatusEl.className = "text-[11px] text-amber-700 dark:text-amber-300 font-['Noto_Sans_Malayalam'] min-h-[16px]";
+                return;
+            }
+
+            usernameStatusEl.textContent = "പരിശോധിക്കുന്നു...";
+            usernameStatusEl.className = "text-[11px] text-[#7c6a5d] dark:text-slate-400 font-['Noto_Sans_Malayalam'] min-h-[16px]";
+
+            usernameDebounceTimer = setTimeout(async () => {
+                const res = await checkUsernameAvailable(clean);
+                if (signupUsernameInput.value.trim().toLowerCase() !== clean) return;
+                lastCheckedUsername = clean;
+                lastUsernameAvailable = Boolean(res.available);
+                if (res.available) {
+                    usernameStatusEl.textContent = "✓ ഈ പേര് ഉപയോഗിക്കാം";
+                    usernameStatusEl.className = "text-[11px] font-bold text-emerald-700 dark:text-emerald-400 font-['Noto_Sans_Malayalam'] min-h-[16px]";
+                } else {
+                    usernameStatusEl.textContent = res.reason || "ഈ പേര് ലഭ്യമല്ല";
+                    usernameStatusEl.className = "text-[11px] font-bold text-red-600 dark:text-red-400 font-['Noto_Sans_Malayalam'] min-h-[16px]";
+                }
+            }, 260);
+        });
+    }
+
+    // Live password strength hint
+    if (signupPasswordInput && passwordStrengthEl) {
+        signupPasswordInput.addEventListener("input", () => {
+            const strength = evaluatePasswordStrength(signupPasswordInput.value);
+            passwordStrengthEl.textContent = strength.label;
+            if (!strength.valid) {
+                passwordStrengthEl.className = "text-[11px] text-amber-700 dark:text-amber-300 font-['Noto_Sans_Malayalam'] min-h-[16px]";
+            } else if (strength.tone === "strong") {
+                passwordStrengthEl.className = "text-[11px] font-bold text-emerald-700 dark:text-emerald-400 font-['Noto_Sans_Malayalam'] min-h-[16px]";
+            } else if (strength.tone === "good") {
+                passwordStrengthEl.className = "text-[11px] font-bold text-emerald-600 dark:text-emerald-300 font-['Noto_Sans_Malayalam'] min-h-[16px]";
+            } else {
+                passwordStrengthEl.className = "text-[11px] text-[#7c6a5d] dark:text-slate-400 font-['Noto_Sans_Malayalam'] min-h-[16px]";
+            }
+        });
+    }
+
+    // Login Submit
+    if (loginForm) {
+        loginForm.addEventListener("submit", async (e) => {
+            e.preventDefault();
+            clearMessages();
+            const identifier = loginIdentifierInput?.value?.trim() || "";
+            const password = loginPasswordInput?.value || "";
+
+            if (!identifier || !password) {
+                showError("ഉപയോക്തൃനാമമോ പാസ്‌വേഡോ തെറ്റാണ്");
+                return;
+            }
+
+            try {
+                if (loginSubmitBtn) {
+                    loginSubmitBtn.disabled = true;
+                    loginSubmitBtn.textContent = "ലോഗിൻ ചെയ്യുന്നു...";
+                }
+                const profile = await signInReader(identifier, password);
+                if (!profile.emailVerified) {
+                    if (verifyEmailLabel) verifyEmailLabel.textContent = profile.email || "";
+                    switchView("verify");
+                    return;
+                }
+                if (typeof window !== "undefined") {
+                    window.NUQTHA_INSTALL?.offerPostAuthInstall?.();
+                }
+                onAuthenticated(profile);
+            } catch (err) {
+                showError(getFriendlyMalayalamAuthError(err, "login"));
+            } finally {
+                if (loginSubmitBtn) {
+                    loginSubmitBtn.disabled = false;
+                    loginSubmitBtn.textContent = "ലോഗിൻ ചെയ്യൂ";
+                }
+            }
+        });
+    }
+
+    // Signup Submit
+    if (signupForm) {
+        signupForm.addEventListener("submit", async (e) => {
+            e.preventDefault();
+            clearMessages();
+            const name = signupNameInput?.value?.trim() || "";
+            const username = signupUsernameInput?.value?.trim()?.toLowerCase() || "";
+            const email = signupEmailInput?.value?.trim()?.toLowerCase() || "";
+            const password = signupPasswordInput?.value || "";
+
+            if (lastCheckedUsername === username && !lastUsernameAvailable && usernameStatusEl?.textContent.includes("ലഭ്യമല്ല")) {
+                showError("ഈ പേര് ലഭ്യമല്ല");
+                signupUsernameInput?.focus();
+                return;
+            }
+
+            try {
+                if (signupSubmitBtn) {
+                    signupSubmitBtn.disabled = true;
+                    signupSubmitBtn.textContent = "അക്കൗണ്ട് സൃഷ്ടിക്കുന്നു...";
+                }
+                const result = await registerReaderAccount({ name, username, email, password });
+                if (verifyEmailLabel) {
+                    verifyEmailLabel.textContent = result?.profile?.email || email;
+                }
+                switchView("verify");
+                if (result?.verificationSent) {
+                    showInfo("വെരിഫിക്കേഷൻ ഇമെയിൽ അയച്ചിട്ടുണ്ട്. ഇമെയിൽ തുറന്ന് ലിങ്കിൽ ക്ലിക്ക് ചെയ്യുക.");
+                }
+            } catch (err) {
+                const msg = getFriendlyMalayalamAuthError(err, "signup");
+                showError(msg);
+                if (msg === "ഈ പേര് ലഭ്യമല്ല" && usernameStatusEl) {
+                    usernameStatusEl.textContent = "ഈ പേര് ലഭ്യമല്ല";
+                    usernameStatusEl.className = "text-[11px] font-bold text-red-600 dark:text-red-400 font-['Noto_Sans_Malayalam'] min-h-[16px]";
+                }
+            } finally {
+                if (signupSubmitBtn) {
+                    signupSubmitBtn.disabled = false;
+                    signupSubmitBtn.textContent = "പുതിയ അക്കൗണ്ട് തുറക്കൂ";
+                }
+            }
+        });
+    }
+
+    // Password reset navigation & submit
+    forgotBtn?.addEventListener("click", () => {
+        if (resetIdentifierInput && loginIdentifierInput?.value) {
+            resetIdentifierInput.value = loginIdentifierInput.value.trim();
+        }
+        switchView("reset");
+    });
+
+    resetBackBtn?.addEventListener("click", () => {
+        switchView("login");
+    });
+
+    resetForm?.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        clearMessages();
+        const identifier = resetIdentifierInput?.value?.trim() || "";
+        try {
+            if (resetSubmitBtn) {
+                resetSubmitBtn.disabled = true;
+                resetSubmitBtn.textContent = "അയക്കുന്നു...";
+            }
+            const msg = await sendReaderPasswordReset(identifier);
+            showInfo(msg);
+        } catch (err) {
+            showError(getFriendlyMalayalamAuthError(err, "reset"));
+        } finally {
+            if (resetSubmitBtn) {
+                resetSubmitBtn.disabled = false;
+                resetSubmitBtn.textContent = "റീസെറ്റ് ലിങ്ക് അയക്കൂ";
+            }
+        }
+    });
+
+    // Verification screen handlers
+    verifyResendBtn?.addEventListener("click", async () => {
+        clearMessages();
+        try {
+            verifyResendBtn.disabled = true;
+            await resendVerificationEmailForCurrentUser();
+            showInfo("വെരിഫിക്കേഷൻ ഇമെയിൽ വീണ്ടും അയച്ചിട്ടുണ്ട്.");
+        } catch (err) {
+            showError(getFriendlyMalayalamAuthError(err, "verify"));
+        } finally {
+            verifyResendBtn.disabled = false;
+        }
+    });
+
+    verifyCheckBtn?.addEventListener("click", async () => {
+        clearMessages();
+        try {
+            verifyCheckBtn.disabled = true;
+            verifyCheckBtn.textContent = "പരിശോധിക്കുന്നു...";
+            const profile = await reloadCurrentUserVerification();
+            if (profile && profile.emailVerified) {
+                if (typeof window !== "undefined") {
+                    window.NUQTHA_INSTALL?.offerPostAuthInstall?.();
+                }
+                onAuthenticated(profile);
+            } else {
+                showError("ഇമെയിൽ ഇതുവരെ വെരിഫൈ ചെയ്തിട്ടില്ല. ഇൻബോക്സ് അല്ലെങ്കിൽ സ്പാം ഫോൾഡർ പരിശോധിച്ച ശേഷം വീണ്ടും ക്ലിക്ക് ചെയ്യൂ.");
+            }
+        } catch (err) {
+            showError(getFriendlyMalayalamAuthError(err, "verify"));
+        } finally {
+            verifyCheckBtn.disabled = false;
+            verifyCheckBtn.textContent = "ഞാൻ വെരിഫൈ ചെയ്തു";
+        }
+    });
+
+    verifySignoutBtn?.addEventListener("click", async () => {
+        await signOutUser();
+        switchView("login");
+    });
+
+    return {
+        switchView,
+        clearMessages,
+        showError,
+        showInfo
+    };
+}
+
+/**
+ * Injects universal reader Auth bottom sheet into DOM if not present
  */
 export function ensureAuthModalDOM() {
     if (document.getElementById("nuqtha-auth-modal")) return;
 
     const modalHTML = `
-    <!-- ═══════════ NUQTHA UNIVERSAL AUTH MODAL ═══════════ -->
-    <div id="nuqtha-auth-modal" class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm hidden opacity-0 transition-opacity duration-200" aria-modal="true" role="dialog">
-        
-        <div class="relative w-full max-w-md bg-[#fbf7ee] dark:bg-[#12151f] text-[#1e1b18] dark:text-[#f8fafc] rounded-3xl shadow-2xl border border-[#ebdccb] dark:border-white/10 overflow-hidden transform scale-95 transition-transform duration-200" id="nuqtha-auth-modal-card">
-            
-            <!-- Close Button -->
-            <button type="button" id="auth-modal-close-btn" class="absolute top-4 right-4 w-9 h-9 rounded-full bg-black/5 dark:bg-white/10 hover:bg-black/10 dark:hover:bg-white/20 flex items-center justify-center text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-white transition cursor-pointer z-10" aria-label="Close Modal">
+    <div id="nuqtha-auth-modal" class="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/60 backdrop-blur-sm hidden opacity-0 transition-opacity duration-200" aria-modal="true" role="dialog" aria-labelledby="nuqtha-auth-modal-heading">
+        <div class="relative w-full sm:max-w-md max-h-[92dvh] overflow-y-auto bg-[#fbf7ee] dark:bg-[#12151f] text-[#1e1b18] dark:text-[#f8fafc] rounded-t-3xl sm:rounded-3xl shadow-2xl border border-[#ebdccb] dark:border-white/10 transform translate-y-4 sm:translate-y-0 sm:scale-95 transition-all duration-200" id="nuqtha-auth-modal-card">
+            <div class="w-10 h-1 bg-[#d8c7b6] dark:bg-white/20 rounded-full mx-auto mt-3 sm:hidden" aria-hidden="true"></div>
+            <button type="button" id="auth-modal-close-btn" class="absolute top-3 right-3 min-w-[44px] min-h-[44px] rounded-full bg-black/5 dark:bg-white/10 hover:bg-black/10 dark:hover:bg-white/20 flex items-center justify-center text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white transition cursor-pointer z-10" aria-label="അടയ്ക്കുക">
                 <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg>
             </button>
-
-            <div class="p-6 sm:p-7 space-y-5">
-                
-                <!-- Modal Brand Header -->
-                <div class="text-center space-y-1.5 pt-1">
-                    <div class="inline-flex items-center justify-center w-12 h-12 rounded-2xl bg-gradient-to-tr from-[#1d4ed8] to-[#3b82f6] text-white shadow-md shadow-blue-500/20 mb-1">
-                        <svg class="w-6 h-6" viewBox="0 0 24 24" fill="currentColor"><path d="M11.25 4.533A9.707 9.707 0 006 3a9.735 9.735 0 00-3.25.555.75.75 0 00-.5.707v14.25a.75.75 0 001 .707A8.237 8.237 0 016 18.75c1.995 0 3.823.707 5.25 1.886V4.533zM12.75 20.636A8.214 8.214 0 0118 18.75c.966 0 1.89.166 2.75.47a.75.75 0 001-.708V4.262a.75.75 0 00-.5-.707A9.735 9.735 0 0018 3a9.707 9.707 0 00-5.25 1.533v16.103z"/></svg>
-                    </div>
-                    <h3 class="text-xl sm:text-2xl font-black font-english tracking-tight">NUQTHA <span class="font-['Anek_Malayalam'] font-bold text-lg text-[#b4532c]">പ്രവേശനം</span></h3>
-                    <p class="text-xs text-[#8c7a6b] dark:text-slate-400 font-['Anek_Malayalam']">വായനക്കാർക്കും എഴുത്തുകാർക്കും സ്വാഗതം</p>
-                </div>
-
-                <!-- Auth Navigation Tabs (Google, Phone OTP) -->
-                <div class="grid grid-cols-2 gap-1 p-1 bg-black/5 dark:bg-white/5 rounded-2xl text-xs font-bold font-english">
-                    <button type="button" class="auth-tab-btn py-2 rounded-xl transition active bg-white dark:bg-[#1a1e2e] shadow-xs text-[#b4532c] dark:text-amber-400" data-auth-tab="google">
-                        Google
-                    </button>
-                    <button type="button" class="auth-tab-btn py-2 rounded-xl transition text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white" data-auth-tab="phone">
-                        Phone OTP
-                    </button>
-                </div>
-
-                <!-- Error Notification Box -->
-                <div id="auth-modal-error" class="hidden p-3 rounded-xl bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900/60 text-red-700 dark:text-red-300 text-xs"></div>
-
-                <!-- ════ TAB 1: GOOGLE SIGN IN ════ -->
-                <div id="auth-pane-google" class="auth-pane space-y-4">
-                    <p class="text-xs text-center text-[#705e50] dark:text-slate-400 font-['Anek_Malayalam']">
-                        ഒരു ക്ലിക്കിൽ നിങ്ങളുടെ Google അക്കൗണ്ട് വഴി നേരിട്ട് പ്രവേശിക്കുക.
-                    </p>
-                    <button type="button" id="modal-google-signin-btn" class="w-full py-3.5 px-4 rounded-2xl bg-white dark:bg-[#1c2132] border border-[#ebdccb] dark:border-white/10 hover:border-[#b4532c] dark:hover:border-amber-400 font-bold text-xs sm:text-sm text-[#1e1b18] dark:text-white flex items-center justify-center gap-3 shadow-xs hover:shadow-md transition cursor-pointer">
-                        <svg class="w-5 h-5" viewBox="0 0 24 24">
-                            <path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"/>
-                            <path fill="#34A853" d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"/>
-                            <path fill="#FBBC05" d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.06H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.94l2.85-2.22.81-.63z"/>
-                            <path fill="#EA4335" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.06l3.66 2.84c.87-2.6 3.3-4.52 6.16-4.52z"/>
-                        </svg>
-                        <span>Google വഴി തുടരുക</span>
-                    </button>
-                </div>
-
-                <!-- ════ TAB 2: PHONE OTP AUTH ════ -->
-                <div id="auth-pane-phone" class="auth-pane hidden space-y-4">
-                    <!-- Step 1: Input Phone -->
-                    <div id="phone-step-send" class="space-y-3">
-                        <label for="phone-number-input" class="block text-xs font-bold text-[#5a4b41] dark:text-slate-300 font-english">
-                            MOBILE NUMBER (ഫോൺ നമ്പർ)
-                        </label>
-                        <div class="flex gap-2">
-                            <span class="inline-flex items-center px-3.5 rounded-2xl border border-[#ebdccb] dark:border-white/10 bg-black/5 dark:bg-white/5 text-xs font-bold font-english text-[#5a4b41] dark:text-slate-300">
-                                +91
-                            </span>
-                            <input type="tel" id="phone-number-input" placeholder="10-digit mobile number" maxlength="10" class="flex-1 px-4 py-3 rounded-2xl border border-[#ebdccb] dark:border-white/10 bg-white dark:bg-[#1a1e2e] text-xs font-bold outline-none focus:border-[#b4532c] dark:focus:border-amber-400 transition">
-                        </div>
-                        <button type="button" id="phone-send-otp-btn" class="w-full py-3 rounded-2xl bg-[#b4532c] hover:bg-[#923e1b] dark:bg-amber-600 dark:hover:bg-amber-500 text-white font-bold text-xs shadow transition flex items-center justify-center gap-2 cursor-pointer">
-                            <span>OTP അയക്കുക (Send OTP)</span>
-                            <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M14 5l7 7m0 0l-7 7m7-7H3"/></svg>
-                        </button>
-                    </div>
-
-                    <!-- Step 2: Verify OTP -->
-                    <div id="phone-step-verify" class="hidden space-y-3">
-                        <div class="flex items-center justify-between text-xs">
-                            <span class="text-[#705e50] dark:text-slate-400 font-['Anek_Malayalam']">
-                                OTP നൽകുക: <strong id="phone-display-target" class="font-english"></strong>
-                            </span>
-                            <button type="button" id="phone-change-btn" class="text-[#b4532c] dark:text-amber-400 font-bold hover:underline">
-                                മാറ്റുക
-                            </button>
-                        </div>
-                        <input type="text" id="phone-otp-input" placeholder="6-digit OTP code" maxlength="6" inputmode="numeric" class="w-full px-4 py-3 rounded-2xl border border-[#ebdccb] dark:border-white/10 bg-white dark:bg-[#1a1e2e] text-center text-lg font-black tracking-widest font-mono outline-none focus:border-[#b4532c] dark:focus:border-amber-400 transition">
-                        <button type="button" id="phone-verify-otp-btn" class="w-full py-3 rounded-2xl bg-[#1d4ed8] hover:bg-blue-800 text-white font-bold text-xs shadow transition flex items-center justify-center gap-2 cursor-pointer">
-                            <span>സ്ഥിരീകരിക്കുക (Verify & Sign In)</span>
-                        </button>
-                        <div class="text-center pt-1">
-                            <button type="button" id="phone-resend-otp-btn" class="text-xs text-[#8c7a6b] dark:text-slate-400 font-bold hover:text-[#b4532c] disabled:opacity-50" disabled>
-                                വീണ്ടും അയക്കുക (Resend in <span id="resend-countdown">30</span>s)
-                            </button>
-                        </div>
-                    </div>
-                </div>
-
-                <!-- Invisible container for Firebase Phone reCAPTCHA -->
-                <div id="recaptcha-container" class="flex justify-center"></div>
-
+            <div class="p-5 sm:p-7 pb-[calc(1.25rem+env(safe-area-inset-bottom,0px))]" id="nuqtha-auth-modal-body">
+                ${buildReaderAuthMarkup("reader-modal", {
+                    heading: "NUQTHA പ്രവേശനം",
+                    subheading: "വായന തുടരാൻ ലോഗിൻ ചെയ്യുക അല്ലെങ്കിൽ പുതിയ അക്കൗണ്ട് തുറക്കുക"
+                })}
             </div>
         </div>
     </div>
     `;
 
     document.body.insertAdjacentHTML("beforeend", modalHTML);
-    setupAuthModalListeners();
+    const modal = document.getElementById("nuqtha-auth-modal");
+    const closeBtn = document.getElementById("auth-modal-close-btn");
+    const bodyEl = document.getElementById("nuqtha-auth-modal-body");
+
+    closeBtn?.addEventListener("click", closeAuthModal);
+    modal?.addEventListener("click", (e) => {
+        if (e.target === modal) closeAuthModal();
+    });
+
+    authModalUiState = bindReaderAuthInteractions(bodyEl, "reader-modal", {
+        onAuthenticated: (profile) => {
+            const cb = modalAuthSuccessCallback;
+            modalAuthSuccessCallback = null;
+            closeAuthModal();
+            if (typeof cb === "function") cb(profile);
+        }
+    });
 }
 
 /**
- * Opens the auth modal
+ * Opens the reader Auth modal/bottom-sheet
  */
-export function openAuthModal(defaultTab = "google") {
+export function openAuthModal(defaultTab = "login", options = {}) {
     ensureAuthInitialized().catch(() => {});
     ensureAuthModalDOM();
     const modal = document.getElementById("nuqtha-auth-modal");
     const card = document.getElementById("nuqtha-auth-modal-card");
     if (!modal) return;
 
-    switchAuthTab(defaultTab);
-    clearAuthModalError();
+    modalAuthSuccessCallback = typeof options?.onSuccess === "function" ? options.onSuccess : null;
+
+    const current = getCachedAuthUser();
+    let initialView = defaultTab === "signup" ? "signup" : (defaultTab === "verify" ? "verify" : "login");
+    if (current && current.uid && current.emailVerified === false && defaultTab !== "signup") {
+        initialView = "verify";
+    }
+
+    authModalUiState?.switchView(initialView);
 
     modal.classList.remove("hidden");
     requestAnimationFrame(() => {
         modal.classList.remove("opacity-0");
         if (card) {
-            card.classList.remove("scale-95");
-            card.classList.add("scale-100");
+            card.classList.remove("translate-y-4", "sm:scale-95");
+            card.classList.add("translate-y-0", "sm:scale-100");
         }
     });
 }
 
 /**
- * Closes the auth modal
+ * Closes the reader Auth modal
  */
 export function closeAuthModal() {
     const modal = document.getElementById("nuqtha-auth-modal");
@@ -174,239 +722,15 @@ export function closeAuthModal() {
     if (!modal) return;
 
     if (card) {
-        card.classList.remove("scale-100");
-        card.classList.add("scale-95");
+        card.classList.remove("translate-y-0", "sm:scale-100");
+        card.classList.add("translate-y-4", "sm:scale-95");
     }
     modal.classList.add("opacity-0");
     setTimeout(() => {
         modal.classList.add("hidden");
         window.dispatchEvent(new CustomEvent("nuqtha:auth-modal-closed"));
-        clearAuthModalError();
-        cleanupRecaptcha();
-        if (resendTimerInterval) {
-            clearInterval(resendTimerInterval);
-            resendTimerInterval = null;
-        }
+        authModalUiState?.clearMessages();
     }, 200);
-}
-
-function clearAuthModalError() {
-    const box = document.getElementById("auth-modal-error");
-    if (box) {
-        box.textContent = "";
-        box.classList.add("hidden");
-    }
-}
-
-function showAuthModalError(msg) {
-    const box = document.getElementById("auth-modal-error");
-    if (box) {
-        box.textContent = msg;
-        box.classList.remove("hidden");
-    }
-}
-
-function switchAuthTab(tabName) {
-    if (tabName !== "phone") tabName = "google";
-    const tabButtons = document.querySelectorAll(".auth-tab-btn");
-    const panes = document.querySelectorAll(".auth-pane");
-
-    tabButtons.forEach(btn => {
-        const isMatch = btn.dataset.authTab === tabName;
-        btn.classList.toggle("active", isMatch);
-        btn.classList.toggle("bg-white", isMatch);
-        btn.classList.toggle("dark:bg-[#1a1e2e]", isMatch);
-        btn.classList.toggle("shadow-xs", isMatch);
-        btn.classList.toggle("text-[#b4532c]", isMatch);
-        btn.classList.toggle("dark:text-amber-400", isMatch);
-        btn.classList.toggle("text-slate-600", !isMatch);
-        btn.classList.toggle("dark:text-slate-400", !isMatch);
-    });
-
-    panes.forEach(pane => {
-        pane.classList.add("hidden");
-    });
-
-    const activePane = document.getElementById(`auth-pane-${tabName}`);
-    if (activePane) {
-        activePane.classList.remove("hidden");
-    }
-    clearAuthModalError();
-}
-
-/**
- * Configures event handlers for Auth Modal elements
- */
-function setupAuthModalListeners() {
-    const modal = document.getElementById("nuqtha-auth-modal");
-    const closeBtn = document.getElementById("auth-modal-close-btn");
-    const card = document.getElementById("nuqtha-auth-modal-card");
-
-    if (closeBtn) {
-        closeBtn.addEventListener("click", closeAuthModal);
-    }
-
-    if (modal) {
-        modal.addEventListener("click", (e) => {
-            if (e.target === modal) {
-                closeAuthModal();
-            }
-        });
-    }
-
-    // Tabs
-    document.querySelectorAll(".auth-tab-btn").forEach(btn => {
-        btn.addEventListener("click", () => {
-            const tab = btn.dataset.authTab;
-            if (tab) switchAuthTab(tab);
-        });
-    });
-
-    // Google Sign-In
-    const googleBtn = document.getElementById("modal-google-signin-btn");
-    if (googleBtn) {
-        googleBtn.addEventListener("click", async () => {
-            try {
-                googleBtn.disabled = true;
-                googleBtn.classList.add("opacity-60");
-                clearAuthModalError();
-                await signInWithGoogle();
-                closeAuthModal();
-            } catch (err) {
-                console.warn("[Auth] Google sign in error:", err);
-                if (err?.code !== "auth/popup-closed-by-user") {
-                    showAuthModalError(err.message || "Google ലോഗിൻ പരാജയപ്പെട്ടു. ദയവായി വീണ്ടും ശ്രമിക്കുക.");
-                }
-            } finally {
-                googleBtn.disabled = false;
-                googleBtn.classList.remove("opacity-60");
-            }
-        });
-    }
-
-    // Phone OTP Flow
-    const phoneInput = document.getElementById("phone-number-input");
-    const sendOtpBtn = document.getElementById("phone-send-otp-btn");
-    const verifyOtpBtn = document.getElementById("phone-verify-otp-btn");
-    const otpInput = document.getElementById("phone-otp-input");
-    const stepSend = document.getElementById("phone-step-send");
-    const stepVerify = document.getElementById("phone-step-verify");
-    const phoneDisplay = document.getElementById("phone-display-target");
-    const changePhoneBtn = document.getElementById("phone-change-btn");
-    const resendBtn = document.getElementById("phone-resend-otp-btn");
-
-    if (sendOtpBtn && phoneInput) {
-        sendOtpBtn.addEventListener("click", async () => {
-            const raw = phoneInput.value.trim().replace(/\D/g, "");
-            if (raw.length !== 10) {
-                showAuthModalError("ദയവായി സാധുവായ 10 അക്ക മൊബൈൽ നമ്പർ നൽകുക (Enter valid 10-digit number)");
-                phoneInput.focus();
-                return;
-            }
-            const fullPhone = `+91${raw}`;
-            pendingPhoneNumber = fullPhone;
-
-            try {
-                sendOtpBtn.disabled = true;
-                sendOtpBtn.innerHTML = `<span>അയക്കുന്നു...</span>`;
-                clearAuthModalError();
-
-                await sendPhoneOtp(fullPhone, "recaptcha-container");
-
-                if (stepSend) stepSend.classList.add("hidden");
-                if (stepVerify) stepVerify.classList.remove("hidden");
-                if (phoneDisplay) phoneDisplay.textContent = fullPhone;
-                if (otpInput) {
-                    otpInput.value = "";
-                    otpInput.focus();
-                }
-                startResendTimer();
-            } catch (err) {
-                console.error("[Auth] Send OTP error:", err);
-                showAuthModalError(err.message || "OTP അയക്കാൻ സാധിച്ചില്ല. ദയവായി നമ്പർ പരിശോധിച്ച് വീണ്ടും ശ്രമിക്കുക.");
-                cleanupRecaptcha();
-            } finally {
-                sendOtpBtn.disabled = false;
-                sendOtpBtn.innerHTML = `<span>OTP അയക്കുക (Send OTP)</span><svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M14 5l7 7m0 0l-7 7m7-7H3"/></svg>`;
-            }
-        });
-    }
-
-    if (changePhoneBtn) {
-        changePhoneBtn.addEventListener("click", () => {
-            if (stepVerify) stepVerify.classList.add("hidden");
-            if (stepSend) stepSend.classList.remove("hidden");
-            if (resendTimerInterval) {
-                clearInterval(resendTimerInterval);
-                resendTimerInterval = null;
-            }
-            cleanupRecaptcha();
-        });
-    }
-
-    if (resendBtn) {
-        resendBtn.addEventListener("click", async () => {
-            if (!pendingPhoneNumber) return;
-            try {
-                resendBtn.disabled = true;
-                clearAuthModalError();
-                await sendPhoneOtp(pendingPhoneNumber, "recaptcha-container");
-                startResendTimer();
-            } catch (err) {
-                showAuthModalError(err.message || "OTP വീണ്ടും അയക്കാൻ സാധിച്ചില്ല.");
-                cleanupRecaptcha();
-            }
-        });
-    }
-
-    if (verifyOtpBtn && otpInput) {
-        verifyOtpBtn.addEventListener("click", async () => {
-            const code = otpInput.value.trim();
-            if (code.length !== 6) {
-                showAuthModalError("ദയവായി 6 അക്ക OTP കോഡ് നൽകുക (Enter 6-digit code)");
-                otpInput.focus();
-                return;
-            }
-            try {
-                verifyOtpBtn.disabled = true;
-                verifyOtpBtn.textContent = "പരിശോധിക്കുന്നു...";
-                clearAuthModalError();
-
-                await verifyPhoneOtp(code);
-                closeAuthModal();
-            } catch (err) {
-                console.warn("[Auth] OTP verification error:", err);
-                showAuthModalError("തെറ്റായ OTP കോഡ് അല്ലെങ്കിൽ കാലാവധി കഴിഞ്ഞു (Invalid or expired code)");
-            } finally {
-                verifyOtpBtn.disabled = false;
-                verifyOtpBtn.textContent = "സ്ഥിരീകരിക്കുക (Verify & Sign In)";
-            }
-        });
-    }
-
-}
-
-function startResendTimer() {
-    if (resendTimerInterval) clearInterval(resendTimerInterval);
-    resendSecondsRemaining = 30;
-    const resendBtn = document.getElementById("phone-resend-otp-btn");
-    const countdownEl = document.getElementById("resend-countdown");
-
-    if (resendBtn) resendBtn.disabled = true;
-    if (countdownEl) countdownEl.textContent = resendSecondsRemaining;
-
-    resendTimerInterval = setInterval(() => {
-        resendSecondsRemaining--;
-        if (countdownEl) countdownEl.textContent = resendSecondsRemaining;
-        if (resendSecondsRemaining <= 0) {
-            clearInterval(resendTimerInterval);
-            resendTimerInterval = null;
-            if (resendBtn) {
-                resendBtn.disabled = false;
-                resendBtn.textContent = "വീണ്ടും OTP അയക്കുക (Resend OTP)";
-            }
-        }
-    }, 1000);
 }
 
 /**
@@ -432,7 +756,7 @@ export function initHeaderAuthUI(options = {}) {
     if (signinBtn) {
         signinBtn.addEventListener("click", () => {
             ensureAuthInitialized().catch(() => {});
-            openAuthModal("google");
+            openAuthModal("login");
         });
     }
 
@@ -479,7 +803,6 @@ export function initHeaderAuthUI(options = {}) {
     if (savedBtn) {
         savedBtn.addEventListener("click", () => {
             if (userDropdown) userDropdown.classList.add("hidden");
-            // If on index.html, trigger saved filter or modal
             if (typeof window.filterBySavedArticles === "function") {
                 window.filterBySavedArticles();
             } else {
@@ -488,7 +811,6 @@ export function initHeaderAuthUI(options = {}) {
         });
     }
 
-    // Auto-open profile dashboard if URL points to profile
     try {
         if (typeof window !== "undefined") {
             const hash = window.location.hash;
@@ -499,7 +821,6 @@ export function initHeaderAuthUI(options = {}) {
         }
     } catch (_) {}
 
-    // Auth State Listener
     initAuthStateListener((user) => {
         updateHeaderUserUI(user);
         if (typeof options.onAuthStateChanged === "function") {
@@ -536,10 +857,6 @@ export function updateHeaderUserUI(user) {
     const dropAdminLink = document.getElementById("dropdown-admin-link");
     const dropSavedCount = document.getElementById("dropdown-saved-count");
 
-    const drawerAdminLink = document.getElementById("drawer-admin-link");
-    const drawerAdminGroup = document.getElementById("drawer-admin-group");
-
-    // Update saved articles count
     let savedCount = 0;
     try {
         const saved = JSON.parse(localStorage.getItem("nuqtha_saved_books") || "[]");
@@ -547,17 +864,17 @@ export function updateHeaderUserUI(user) {
     } catch (_) {}
     if (dropSavedCount) dropSavedCount.textContent = savedCount;
 
-    if (user && (user.name || user.email || user.phoneNumber)) {
+    if (user && (user.name || user.username || user.email || user.phoneNumber)) {
         if (signinBtn) signinBtn.classList.add("hidden");
         if (userBtn) {
             userBtn.classList.remove("hidden");
             userBtn.classList.add("inline-flex");
         }
 
-        const displayName = user.name || (user.email ? user.email.split("@")[0] : "വായനക്കാരൻ");
+        const displayName = user.name || user.username || (user.email ? user.email.split("@")[0] : "വായനക്കാരൻ");
         if (userName) userName.textContent = displayName;
         if (dropName) dropName.textContent = displayName;
-        if (dropIdent) dropIdent.textContent = user.email || user.phoneNumber || "";
+        if (dropIdent) dropIdent.textContent = user.username ? `@${user.username}` : (user.email || user.phoneNumber || "");
 
         const initialLetter = displayName.charAt(0).toUpperCase() || "";
 
@@ -661,7 +978,6 @@ export function updateHeaderUserUI(user) {
             }
         }
 
-        // Admin badge & link — strictly require verified approved admin email
         const isVerifiedAdmin = isVerifiedApprovedAdmin(user);
         if (dropRole) {
             if (isVerifiedAdmin) {
@@ -674,7 +990,6 @@ export function updateHeaderUserUI(user) {
         }
 
         syncAdminPortalVisibility(isVerifiedAdmin, dropAdminLink);
-
     } else {
         if (signinBtn) signinBtn.classList.remove("hidden");
         if (userBtn) {

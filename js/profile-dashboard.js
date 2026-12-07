@@ -12,6 +12,8 @@ import {
     ensureAuthInitialized
 } from "./auth-system.js";
 import { openAuthModal, updateHeaderUserUI } from "./auth-ui.js";
+import { FALLBACK_BOOKS } from "../fallback-data.js";
+import { getStoryUrl } from "../schema-validator.js";
 
 // Staged avatar state before saving (null = no change, "" = removed, "data:..." = new image)
 let stagedAvatarDataUrl = null;
@@ -206,6 +208,10 @@ export function ensureProfileDashboardDOM() {
 
                         <!-- Read-only Identifiers & Badges -->
                         <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+                            <div id="profile-username-box" class="p-3 rounded-xl bg-black/[0.02] dark:bg-white/[0.02] border border-[#ebdccb]/60 dark:border-white/5 space-y-1 sm:col-span-2 hidden">
+                                <span class="text-[10px] font-bold text-[#8c7a6b] dark:text-slate-400 font-['Noto_Sans_Malayalam']">ഉപയോക്തൃനാമം (Username)</span>
+                                <p id="profile-username-display" class="text-xs font-bold text-[#1e1b18] dark:text-white truncate font-english">—</p>
+                            </div>
                             <div class="p-3 rounded-xl bg-black/[0.02] dark:bg-white/[0.02] border border-[#ebdccb]/60 dark:border-white/5 space-y-1">
                                 <span class="text-[10px] font-bold text-[#8c7a6b] dark:text-slate-400 uppercase font-english">ഇമെയിൽ (Email)</span>
                                 <p id="profile-email-display" class="text-xs font-bold text-[#1e1b18] dark:text-white truncate font-english">—</p>
@@ -227,7 +233,7 @@ export function ensureProfileDashboardDOM() {
                             <div class="flex items-center gap-2">
                                 <span class="text-[11px] text-[#8c7a6b] dark:text-slate-400">ലോഗിൻ:</span>
                                 <span id="profile-provider-badge" class="px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase font-english bg-black/5 dark:bg-white/10 text-[#5a4b41] dark:text-slate-300">
-                                    Google
+                                    NUQTHA Account
                                 </span>
                             </div>
                         </div>
@@ -239,6 +245,20 @@ export function ensureProfileDashboardDOM() {
                             </label>
                             <textarea id="profile-bio-input" rows="2" placeholder="നിങ്ങളുടെ വായനാ താല്പര്യങ്ങൾ അല്ലെങ്കിൽ ലഘു വിവരണം..." class="w-full px-4 py-2.5 rounded-xl border border-[#ebdccb] dark:border-white/10 bg-[#fbf7ee]/50 dark:bg-[#12151f] text-xs font-normal outline-none focus:border-[#b4532c] dark:focus:border-amber-400 transition resize-none"></textarea>
                         </div>
+                    </div>
+                </div>
+
+                <!-- ── SECTION 2B: MY PURCHASED BOOKS ("എന്റെ പുസ്തകങ്ങൾ") ── -->
+                <div id="profile-my-books-section" class="bg-white dark:bg-[#1a1e2e] p-4 sm:p-5 rounded-2xl border border-[#ebdccb] dark:border-white/10 shadow-xs space-y-3">
+                    <div class="flex items-center justify-between gap-2">
+                        <h3 class="text-xs font-bold text-[#b4532c] dark:text-amber-400 font-['Noto_Sans_Malayalam'] flex items-center gap-1.5">
+                            <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 3v18l7-4 7 4V3H5z"/></svg>
+                            <span>എന്റെ പുസ്തകങ്ങൾ</span>
+                        </h3>
+                        <span id="profile-my-books-count" class="text-[11px] font-bold text-[#8c7a6b] dark:text-slate-400 font-english tabular-nums"></span>
+                    </div>
+                    <div id="profile-my-books-list" class="space-y-2">
+                        <p class="text-xs text-[#8c7a6b] dark:text-slate-400 font-['Noto_Sans_Malayalam']">ലോഡ് ചെയ്യുന്നു...</p>
                     </div>
                 </div>
 
@@ -697,11 +717,12 @@ export function openProfileDashboard() {
     const user = getCachedAuthUser();
     if (!user || (!user.uid && !user.name && !user.email)) {
         // Not signed in; prompt sign in modal first
-        openAuthModal("google");
+        openAuthModal("login");
         return;
     }
 
     populateProfileData(user);
+    void loadMyPurchasedBooks(user.uid);
 
     const modal = document.getElementById("nuqtha-profile-modal");
     const card = document.getElementById("nuqtha-profile-modal-card");
@@ -722,11 +743,126 @@ export function openProfileDashboard() {
     });
 }
 
+function escapeProfileHtml(val) {
+    return String(val || "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;")
+        .replace(/'/g, "&#39;");
+}
+
+function buildFallbackBookUrl(bookId, bookDoc = null) {
+    if (bookDoc) {
+        try {
+            const url = getStoryUrl(bookDoc);
+            if (url && url !== "#") return url;
+        } catch (_) {}
+    }
+    const cleanId = String(bookId || "").trim();
+    return cleanId ? `/article.html?id=${encodeURIComponent(cleanId)}` : "/";
+}
+
+export async function loadMyPurchasedBooks(uid) {
+    const listEl = document.getElementById("profile-my-books-list");
+    const countEl = document.getElementById("profile-my-books-count");
+    if (!listEl) return [];
+
+    const cleanUid = String(uid || "").trim();
+    if (!cleanUid) {
+        if (countEl) countEl.textContent = "";
+        listEl.innerHTML = `<p class="text-xs text-[#8c7a6b] dark:text-slate-400 font-['Noto_Sans_Malayalam']">നിങ്ങൾ ഇതുവരെ പുസ്തകങ്ങളൊന്നും വാങ്ങിയിട്ടില്ല.</p>`;
+        return [];
+    }
+
+    listEl.innerHTML = `<p class="text-xs text-[#8c7a6b] dark:text-slate-400 font-['Noto_Sans_Malayalam']">പുസ്തകങ്ങൾ തിരയുന്നു...</p>`;
+
+    try {
+        const { db, collection, query, where, getDocs, limit, doc, getDoc } = await import("../firebase-config.js");
+        const q = query(
+            collection(db, "purchases"),
+            where("userId", "==", cleanUid),
+            limit(50)
+        );
+        const snap = await getDocs(q);
+        const deduped = new Map();
+
+        snap.docs.forEach((docSnap) => {
+            const data = docSnap.data();
+            if (!data) return;
+            const isCompleted = data.status === "completed" || data.verified === true;
+            if (!isCompleted) return;
+            const bId = String(data.bookId || "").trim();
+            if (!bId || deduped.has(bId)) return;
+            deduped.set(bId, {
+                bookId: bId,
+                bookTitle: String(data.bookTitle || "").trim(),
+                bookSlug: String(data.bookSlug || "").trim()
+            });
+        });
+
+        const entries = Array.from(deduped.values());
+        if (countEl) {
+            countEl.textContent = entries.length > 0 ? `${entries.length}` : "0";
+        }
+
+        if (!entries.length) {
+            listEl.innerHTML = `<p class="text-xs text-[#8c7a6b] dark:text-slate-400 font-['Noto_Sans_Malayalam']">നിങ്ങൾ ഇതുവരെ പുസ്തകങ്ങളൊന്നും വാങ്ങിയിട്ടില്ല.</p>`;
+            return [];
+        }
+
+        const resolvedBooks = await Promise.all(entries.map(async (item) => {
+            const fallbackMatch = Array.isArray(FALLBACK_BOOKS)
+                ? FALLBACK_BOOKS.find((b) => b.id === item.bookId || (Array.isArray(b._mergedBookIds) && b._mergedBookIds.includes(item.bookId)))
+                : null;
+            let bookDoc = fallbackMatch || null;
+
+            if (!bookDoc) {
+                for (const colName of ["books", "articles"]) {
+                    try {
+                        const bookSnap = await getDoc(doc(db, colName, item.bookId));
+                        if (bookSnap.exists()) {
+                            bookDoc = { id: bookSnap.id, isBook: true, type: "BOOK", ...bookSnap.data() };
+                            break;
+                        }
+                    } catch (_) {}
+                }
+            }
+
+            if (!bookDoc && item.bookSlug) {
+                bookDoc = { id: item.bookId, title: item.bookTitle || "പുസ്തകം", slug: item.bookSlug, isBook: true, type: "BOOK" };
+            }
+
+            const title = (bookDoc?.title || item.bookTitle || "പുസ്തകം").replace(/[*_#~`]/g, "").trim();
+            const href = buildFallbackBookUrl(item.bookId, bookDoc);
+            return { bookId: item.bookId, title, href };
+        }));
+
+        listEl.innerHTML = resolvedBooks.map((book) => `
+            <a href="${escapeProfileHtml(book.href)}" class="flex items-center justify-between gap-3 p-3 rounded-xl bg-[#fbf7ee] dark:bg-[#12151f] border border-[#ebdccb] dark:border-white/10 hover:border-[#b4532c] dark:hover:border-amber-400 transition min-h-[44px] group">
+                <div class="flex items-center gap-2.5 min-w-0">
+                    <span class="w-8 h-8 rounded-lg bg-[#b4532c]/10 dark:bg-amber-400/10 text-[#b4532c] dark:text-amber-400 flex items-center justify-center shrink-0 text-sm" aria-hidden="true">📖</span>
+                    <span class="text-xs sm:text-sm font-bold text-[#1e1b18] dark:text-white truncate font-['Anek_Malayalam']">${escapeProfileHtml(book.title)}</span>
+                </div>
+                <span class="text-xs font-bold text-[#b4532c] dark:text-amber-400 shrink-0 font-['Noto_Sans_Malayalam'] group-hover:translate-x-0.5 transition-transform">വായിക്കുക →</span>
+            </a>
+        `).join("");
+
+        return resolvedBooks;
+    } catch (err) {
+        console.warn("[Profile] Failed to load purchased books:", err?.message || err);
+        listEl.innerHTML = `<p class="text-xs text-[#8c7a6b] dark:text-slate-400 font-['Noto_Sans_Malayalam']">പുസ്തകങ്ങൾ ലോഡ് ചെയ്യാൻ സാധിച്ചില്ല.</p>`;
+        return [];
+    }
+}
+
 /**
  * Populates user data into the modal fields
  */
 function populateProfileData(user) {
     const nameInput = document.getElementById("profile-name-input");
+    const usernameBox = document.getElementById("profile-username-box");
+    const usernameDisplay = document.getElementById("profile-username-display");
     const emailDisplay = document.getElementById("profile-email-display");
     const phoneDisplay = document.getElementById("profile-phone-display");
     const roleBadge = document.getElementById("profile-role-badge");
@@ -736,6 +872,14 @@ function populateProfileData(user) {
 
     if (nameInput) {
         nameInput.value = user.name || user.displayName || "";
+    }
+    if (usernameBox && usernameDisplay) {
+        if (user.username) {
+            usernameDisplay.textContent = `@${user.username}`;
+            usernameBox.classList.remove("hidden");
+        } else {
+            usernameBox.classList.add("hidden");
+        }
     }
     if (emailDisplay) {
         emailDisplay.textContent = user.email || "ഇമെയിൽ ലഭ്യമല്ല";
@@ -755,10 +899,10 @@ function populateProfileData(user) {
     if (providerBadge) {
         if (user.providerId === "google.com") {
             providerBadge.textContent = "Google Account";
-        } else if (user.phoneNumber) {
+        } else if (user.phoneNumber && !user.email) {
             providerBadge.textContent = "Mobile OTP";
         } else {
-            providerBadge.textContent = "Email Auth";
+            providerBadge.textContent = "NUQTHA Account";
         }
     }
     if (bioInput) {

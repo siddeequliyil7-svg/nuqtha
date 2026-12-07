@@ -163,7 +163,7 @@ export async function recordUserLoginSession(user, options = {}) {
             if (!existingDoc) {
                 const createPayload = {
                     uid,
-                    displayName,
+                    displayName: displayName === "Google User" && !user.providerId?.includes("google") ? "വായനക്കാരൻ" : displayName,
                     email,
                     provider,
                     providerId,
@@ -175,6 +175,9 @@ export async function recordUserLoginSession(user, options = {}) {
                     loginCount: 1,
                     lastDevice
                 };
+                if (typeof user.username === "string" && /^[a-z0-9_.]{3,20}$/.test(user.username.trim().toLowerCase())) {
+                    createPayload.username = user.username.trim().toLowerCase();
+                }
                 if (rawPhoto && rawPhoto.length <= 200000) {
                     createPayload.photoURL = rawPhoto;
                 }
@@ -242,7 +245,7 @@ export async function syncUserProfileToFirestore(user) {
         const providerId = String(user.providerId || "google.com");
         const userPayload = {
             uid: user.uid,
-            displayName: user.displayName || user.name || "Google User",
+            displayName: user.displayName || user.name || "വായനക്കാരൻ",
             email: user.email || "",
             phoneNumber: user.phoneNumber || "",
             provider: normalizeLoginProvider(providerId),
@@ -250,6 +253,9 @@ export async function syncUserProfileToFirestore(user) {
             lastLogin: serverTimestamp(),
             lastActive: serverTimestamp()
         };
+        if (typeof user.username === "string" && /^[a-z0-9_.]{3,20}$/.test(user.username.trim().toLowerCase()) && !user._skipUsernameSync) {
+            userPayload.username = user.username.trim().toLowerCase();
+        }
         if (typeof user.photoURL === "string") {
             userPayload.photoURL = user.photoURL;
         } else if (typeof user.avatar === "string") {

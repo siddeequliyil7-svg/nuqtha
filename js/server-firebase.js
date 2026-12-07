@@ -422,7 +422,7 @@ export function decodeRestDocument(docJson, fallbackId = "") {
 let cachedServiceAccountToken = null;
 let cachedServiceAccountExpiryMs = 0;
 
-function getServiceAccountConfig() {
+export function getServiceAccountConfig() {
     const jsonRaw = process.env.FIREBASE_SERVICE_ACCOUNT_JSON || process.env.GOOGLE_SERVICE_ACCOUNT_JSON;
     if (jsonRaw) {
         try {
@@ -446,6 +446,41 @@ function getServiceAccountConfig() {
         };
     }
     return null;
+}
+
+export function createFirebaseCustomToken(uid, claims = null) {
+    const cleanUid = String(uid || "").trim();
+    if (!cleanUid || cleanUid.length > 128) {
+        throw new Error("Invalid uid for Firebase custom token.");
+    }
+    const creds = getServiceAccountConfig();
+    if (!creds) {
+        const err = new Error("Firebase service account credentials are not configured on the server.");
+        err.status = 503;
+        err.code = "SERVICE_ACCOUNT_UNCONFIGURED";
+        throw err;
+    }
+
+    const nowSec = Math.floor(Date.now() / 1000);
+    const header = Buffer.from(JSON.stringify({ alg: "RS256", typ: "JWT" })).toString("base64url");
+    const payloadObj = {
+        iss: creds.clientEmail,
+        sub: creds.clientEmail,
+        aud: "https://identitytoolkit.googleapis.com/google.identity.identitytoolkit.v1.IdentityToolkit",
+        iat: nowSec,
+        exp: nowSec + 3600,
+        uid: cleanUid
+    };
+    if (claims && typeof claims === "object" && Object.keys(claims).length > 0) {
+        payloadObj.claims = claims;
+    }
+    const payload = Buffer.from(JSON.stringify(payloadObj)).toString("base64url");
+    const unsigned = `${header}.${payload}`;
+    const signer = crypto.createSign("RSA-SHA256");
+    signer.update(unsigned);
+    signer.end();
+    const signature = signer.sign(creds.privateKey, "base64url");
+    return `${unsigned}.${signature}`;
 }
 
 export async function getServiceAccountAccessToken() {
@@ -706,6 +741,7 @@ export async function verifyFirebaseIdToken(req) {
             uid: String(user.localId),
             email: String(user.email || "").toLowerCase(),
             emailVerified: Boolean(user.emailVerified),
+            email_verified: Boolean(user.emailVerified),
             name: String(user.displayName || ""),
             phoneNumber: String(user.phoneNumber || ""),
             idToken

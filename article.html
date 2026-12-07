@@ -2863,7 +2863,16 @@
                                 console.warn("[Reader] Chapter access verification failed.", error);
                             }
                             if (!isUnlocked) {
-                                if (skeletonEl) skeletonEl.classList.add("hidden");
+                                await renderArticle(currentDoc, allArticles, { skipBodyFetch: true });
+                                await revealReaderContainer({
+                                    showEl: articleViewEl,
+                                    hideEl: bookContainerEl,
+                                    skeletonEl,
+                                    errorContainerEl,
+                                    isBookView: false,
+                                    maxWaitMs: 800
+                                });
+                                hasRenderedContent = true;
                                 showPaywallModal({
                                     book: parentBook,
                                     onUnlocked: () => {
@@ -3098,12 +3107,6 @@
                         </a>
 
                         <div class="flex items-center gap-2">
-                            ${isFree ? `
-                                <a id="book-download-app-btn" href="#" data-apk-link-placeholder="true" class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-emerald-600 text-white font-bold hover:bg-emerald-700 transition shadow-2xs touch-target-44" aria-label="Download App">
-                                    <svg class="w-4 h-4 fill-current" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 20h14v-2H5v2Zm7-18-5 5h3v7h4V7h3l-5-5Z"/></svg>
-                                    <span>Download App</span>
-                                </a>
-                            ` : ""}
                             <button id="book-bookmark-btn" onclick="toggleBookBookmark()" class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-white/90 dark:bg-[#151724] border border-[var(--border)] dark:border-white/10 font-bold text-slate-700 dark:text-slate-200 hover:text-[#b4532c] dark:hover:text-[#f87171] transition shadow-2xs cursor-pointer touch-target-44" aria-label="${isBookmarked ? 'Remove bookmark' : 'Bookmark this book'}">
                                 <svg id="bookmark-icon" class="w-4 h-4 text-amber-500" fill="${isBookmarked ? '#f59e0b' : 'none'}" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 5a2 2 0 012-2h10a2 2 0 012 2v16l-7-3.5L5 21V5z"/></svg>
                                 <span id="bookmark-text">${isBookmarked ? 'Saved' : 'Save'}</span>
@@ -3186,14 +3189,14 @@
                     ${isLocked ? `
                         <div id="book-unlock-card" class="book-unlock-card ${isFree ? 'is-free' : ''}">
                             <div class="book-unlock-copy">
-                                <span class="book-unlock-icon" aria-hidden="true">${isFree ? '↗' : '🔒'}</span>
+                                <span class="book-unlock-icon" aria-hidden="true">${isFree ? '📖' : '🔒'}</span>
                                 <div>
-                                    <p class="book-unlock-title">${isFree ? 'Free book' : 'Premium book'}</p>
-                                    <p class="book-unlock-description">${isFree ? 'Install the app to read this book.' : `One-time payment: ₹${price}`}</p>
+                                    <p class="book-unlock-title font-['Noto_Sans_Malayalam']">${isFree ? 'സൗജന്യ പുസ്തകം' : 'പ്രീമിയം പുസ്തകം'}</p>
+                                    <p class="book-unlock-description font-['Noto_Sans_Malayalam']">${isFree ? 'വായിക്കാൻ ദയവായി ലോഗിൻ ചെയ്ത് ഇമെയിൽ വെരിഫൈ ചെയ്യൂ.' : `ഒറ്റത്തവണ പേയ്‌മെന്റ്: ₹${price}`}</p>
                                 </div>
                             </div>
-                            <button id="hero-unlock-btn" type="button" class="book-unlock-button touch-target-44">
-                                ${isFree ? 'Install to Read Free (₹0)' : `Unlock Book (₹${price})`}
+                            <button id="hero-unlock-btn" type="button" class="book-unlock-button font-['Noto_Sans_Malayalam'] touch-target-44">
+                                ${isFree ? 'വായിക്കാൻ ലോഗിൻ ചെയ്യൂ' : `₹${price} നൽകി പുസ്തകം അൺലോക്ക് ചെയ്യൂ`}
                             </button>
                         </div>
                     ` : ''}
@@ -3224,10 +3227,6 @@
             `;
             scanImages(container);
 
-            container.querySelector("#book-download-app-btn")?.addEventListener("click", event => {
-                event.preventDefault();
-            });
-
             // Wire Hero Unlock button if locked
             if (isLocked) {
                 const heroUnlockBtn = container.querySelector("#hero-unlock-btn");
@@ -3244,7 +3243,13 @@
             }
 
             // Render chapters with lock state
-            renderPaginatedChapters(attachedArticles, { isLocked, book });
+            renderPaginatedChapters(attachedArticles, {
+                isLocked,
+                book,
+                onUnlocked: () => {
+                    renderBookIndex(book, container, attachedArticles, true);
+                }
+            });
 
             if (accessCheck) {
                 accessCheck.then(unlocked => {
@@ -3407,12 +3412,21 @@
 
             scanImages(listEl);
 
-            // Locked rows point to the single book-level unlock action.
+            // Tapping any locked chapter opens the Malayalam reader login / unlock bottom sheet directly.
             if (isLocked && parentBook) {
                 listEl.querySelectorAll('.chapter-card-link[data-locked="true"]').forEach(card => {
                     card.addEventListener("click", (e) => {
                         e.preventDefault();
-                        focusUnlockButton();
+                        showPaywallModal({
+                            book: parentBook,
+                            onUnlocked: () => {
+                                if (typeof lockOptions?.onUnlocked === "function") {
+                                    lockOptions.onUnlocked();
+                                } else {
+                                    focusUnlockButton();
+                                }
+                            }
+                        });
                     });
                 });
             } else {
@@ -3842,7 +3856,7 @@
             }
 
             const bodyContent = (article.content || "").trim();
-            if (!bodyContent) {
+            if (!bodyContent && !(isChapterLocked && parentBook)) {
 
                 const isRateLimited = lastFetchErrorState.rateLimited || checkIsRateLimited({ scope: "foreground" });
                 const heading = isRateLimited
@@ -3926,10 +3940,7 @@
             // Locked Chapter Preview & Inline Paywall Card
             if (isChapterLocked && parentBook) {
                 const price = Number(parentBook.price) || 49;
-                const cleanParentTitle = (parentBook.title || "Premium book").replace(/[*_#~`]/g, "");
-                const isAlreadyStandalone =
-                    (typeof window.matchMedia === "function" && window.matchMedia("(display-mode: standalone)").matches) ||
-                    navigator.standalone === true;
+                const cleanParentTitle = (parentBook.title || "പ്രീമിയം പുസ്തകം").replace(/[*_#~`]/g, "");
 
                 const firstP = rawParagraphs[0] ? rawParagraphs[0].replace(/\*\*(.*?)\*\*/g, '<strong class="font-black">$1</strong>').replace(/==(.*?)==/g, '<mark class="text-marker">$1</mark>') : (article.excerpt || "");
 
@@ -3942,49 +3953,28 @@
 
                     <!-- Sleek Paywall Card -->
                     <div class="my-8 p-6 sm:p-8 rounded-3xl bg-amber-500/10 border-2 border-amber-500/30 text-center space-y-4 shadow-xl">
-                        <div class="w-14 h-14 mx-auto rounded-2xl bg-gradient-to-br from-amber-400 to-amber-600 text-white flex items-center justify-center text-3xl shadow-lg shadow-amber-500/30">
+                        <div class="w-14 h-14 mx-auto rounded-2xl bg-[#b4532c] text-white flex items-center justify-center text-3xl shadow-lg shadow-[#b4532c]/25">
                             🔒
                         </div>
-                        <div class="space-y-1">
-                            <span class="inline-block px-3 py-1 rounded-full bg-amber-100 dark:bg-amber-900/50 text-amber-900 dark:text-amber-200 text-[10px] font-black uppercase font-english">
-                                PREMIUM CHAPTER
+                        <div class="space-y-1.5">
+                            <span class="inline-block px-3 py-1 rounded-full bg-amber-100 dark:bg-amber-900/50 text-amber-900 dark:text-amber-200 text-[10px] font-black font-['Noto_Sans_Malayalam']">
+                                പ്രീമിയം അധ്യായം
                             </span>
                             <h4 class="text-lg sm:text-xl font-black text-[var(--text)] dark:text-white font-['Anek_Malayalam']">
-                                Unlock '${escapeHtml(cleanParentTitle)}' to read this chapter in full.
+                                '${escapeHtml(cleanParentTitle)}' പൂർണ്ണമായി വായിക്കാൻ അൺലോക്ക് ചെയ്യൂ
                             </h4>
                             <p class="text-xs text-amber-900/90 dark:text-amber-300/90 font-['Noto_Sans_Malayalam']">
-                                Unlock this book to access all chapters, or install the NUQTHA web app.
+                                ഒറ്റത്തവണ പേയ്‌മെന്റ്: ₹${price} • ഏത് ഉപകരണത്തിൽ നിന്നും വായിക്കാം
                             </p>
                         </div>
 
                         <div class="flex flex-col sm:flex-row items-center justify-center gap-3 pt-3">
-                            ${!isAlreadyStandalone ? `
-                                <button type="button" id="inline-install-btn" class="w-full sm:w-auto px-6 py-3.5 rounded-2xl bg-[#00875A] hover:bg-[#007048] text-white font-bold text-xs sm:text-sm font-english transition shadow-md flex items-center justify-center gap-2 cursor-pointer touch-target-44">
-                                    <span>📲 Install</span>
-                                </button>
-                            ` : ''}
-                            <button id="inline-pay-btn" class="w-full sm:w-auto px-6 py-3.5 rounded-2xl bg-[#b4532c] hover:bg-[#923e1b] text-white font-bold text-xs sm:text-sm font-english transition shadow-md flex items-center justify-center gap-2 cursor-pointer touch-target-44">
-                                <span>💳 Pay with UPI (₹${price})</span>
+                            <button id="inline-pay-btn" type="button" class="w-full sm:w-auto min-h-[48px] px-6 py-3.5 rounded-2xl bg-[#b4532c] hover:bg-[#923e1b] text-white font-bold text-xs sm:text-sm font-['Noto_Sans_Malayalam'] transition shadow-md flex items-center justify-center gap-2 cursor-pointer touch-target-44">
+                                <span>₹${price} നൽകി പുസ്തകം അൺലോക്ക് ചെയ്യൂ</span>
                             </button>
                         </div>
                     </div>
                 `;
-
-                const inlineInstallBtn = contentEl.querySelector("#inline-install-btn");
-                if (inlineInstallBtn) {
-                    inlineInstallBtn.addEventListener("click", async () => {
-                        if (typeof window.NUQTHA_INSTALL?.installNow === "function") {
-                            await window.NUQTHA_INSTALL.installNow();
-                        } else {
-                            showPaywallModal({
-                                book: parentBook,
-                                onUnlocked: () => {
-                                    window.location.reload();
-                                }
-                            });
-                        }
-                    });
-                }
 
                 const inlinePayBtn = contentEl.querySelector("#inline-pay-btn");
                 if (inlinePayBtn) {

@@ -12,14 +12,18 @@ import {
     syncUserProfileToFirestore
 } from "./analytics-tracker.js";
 
-// Cache for loaded Firebase Auth SDK module
+// Cache for loaded Firebase Auth & Firestore SDK modules
 let authModulePromise = null;
+let firestoreSdkPromise = null;
 let currentRecaptchaVerifier = null;
 let currentConfirmationResult = null;
 let activeSessionUnsubscribe = null;
 let activeSessionWatchUid = "";
 let claimingSessionUid = "";
 let isHandlingSessionConflict = false;
+
+export const USERNAME_PATTERN = /^[a-z0-9_.]{3,20}$/;
+export const GENERIC_CREDENTIAL_ERROR = "ഉപയോക്തൃനാമമോ പാസ്‌വേഡോ തെറ്റാണ്";
 
 // Approved Admin Identifiers
 export const APPROVED_ADMIN_EMAILS = [
@@ -162,6 +166,7 @@ export function loadFirebaseAuth() {
         authModulePromise = import("https://www.gstatic.com/firebasejs/10.8.0/firebase-auth.js")
             .then(mod => {
                 const auth = mod.getAuth(app);
+                auth.languageCode = "ml";
                 return { auth, ...mod };
             })
             .catch(err => {
@@ -171,6 +176,21 @@ export function loadFirebaseAuth() {
             });
     }
     return authModulePromise;
+}
+
+/**
+ * Dynamically loads Firebase Firestore SDK helpers (e.g., runTransaction) when needed
+ */
+export function loadFirebaseFirestoreSdk() {
+    if (!firestoreSdkPromise) {
+        firestoreSdkPromise = import("https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore.js")
+            .catch(err => {
+                console.warn("[Auth] Failed to load firebase-firestore.js:", err);
+                firestoreSdkPromise = null;
+                throw err;
+            });
+    }
+    return firestoreSdkPromise;
 }
 
 /**
@@ -332,6 +352,9 @@ function mergeStoredProfileFields(baseProfile, storedProfile, options = {}) {
         }
     }
 
+    if (typeof storedProfile.username === "string" && storedProfile.username.trim()) {
+        merged.username = storedProfile.username.trim().toLowerCase();
+    }
     if (typeof storedProfile.bio === "string") {
         merged.bio = storedProfile.bio;
     }
@@ -435,13 +458,10 @@ export function showSessionConflictModal() {
                 മറ്റൊരു ഉപകരണത്തിൽ ലോഗിൻ ചെയ്തു
             </h3>
             <p class="text-xs text-[#5a4b41] dark:text-slate-300 font-['Noto_Sans_Malayalam'] leading-relaxed">
-                ഈ അക്കൗണ്ട് മറ്റൊരു ഫോണിലോ ബ്രൗസറിലോ ലോഗിൻ ചെയ്തതിനാൽ ഈ സെഷൻ സുരക്ഷാ കാരണങ്ങളാൽ അവസാനിപ്പിച്ചിരിക്കുന്നു. തുടരാൻ വീണ്ടും ലോഗിൻ ചെയ്യുക.
+                ഒരേസമയം ഒരു ഫോണിലോ ബ്രൗസറിലോ മാത്രമേ അക്കൗണ്ട് ഉപയോഗിക്കാൻ കഴിയൂ. മറ്റൊരു ഉപകരണത്തിൽ ലോഗിൻ ചെയ്തതിനാൽ ഇവിടെയുള്ള സെഷൻ സുരക്ഷാ കാരണങ്ങളാൽ അവസാനിപ്പിച്ചിരിക്കുന്നു. തുടരാൻ വീണ്ടും ലോഗിൻ ചെയ്യൂ.
             </p>
-            <p class="text-[11px] text-[#8c7a6b] dark:text-slate-400 font-english">
-                Your account was signed in on another device. Only one active device session is allowed at a time.
-            </p>
-            <button id="nuqtha-session-conflict-ok" type="button" class="w-full py-3 rounded-2xl bg-[#b4532c] hover:bg-[#923e1b] text-white font-bold text-xs font-english transition cursor-pointer">
-                OK, Got It
+            <button id="nuqtha-session-conflict-ok" type="button" class="w-full min-h-[44px] py-3 rounded-2xl bg-[#b4532c] hover:bg-[#923e1b] text-white font-bold text-xs font-['Noto_Sans_Malayalam'] transition cursor-pointer">
+                ശരി, മനസ്സിലായി
             </button>
         </div>
     `;
@@ -544,8 +564,8 @@ function ensureRealtimeSessionWatcher(uid) {
     // Do NOT open Firestore realtime listener (Listen/channel) on the home page!
     // Home page uses one-time session validation to prevent long-polling socket timeouts (ERR_TIMED_OUT).
     if (typeof window !== "undefined") {
-        const path = window.location.pathname || "";
-        const isHomePage = path === "/" || path === "" || path.endsWith("/index.html") || document.body?.classList.contains("home-page");
+        const path = window.location?.pathname || "";
+        const isHomePage = path === "/" || path === "" || path.endsWith("/index.html") || (typeof document !== "undefined" && document.body?.classList?.contains("home-page"));
         if (isHomePage) {
             validateDeviceSession(cleanUid).catch(() => {});
             return;
@@ -712,6 +732,421 @@ export async function registerWithEmailPassword(email, password, displayName) {
     await claimActiveDeviceSession(profile, { rotate: false });
     recordUserLoginSession(profile).catch(() => {});
     ensureRealtimeSessionWatcher(profile.uid);
+    return profile;
+}
+
+export function normalizeUsername(raw = "") {
+    return String(raw || "").trim().toLowerCase();
+}
+
+export function validateUsernameFormat(raw = "") {
+    const clean = normalizeUsername(raw);
+    if (!clean || clean.length < 3 || clean.length > 20) {
+        return {
+            valid: false,
+            username: clean,
+            error: "ഉപയോക്തൃനാമം 3 മുതൽ 20 അക്ഷരങ്ങൾക്കിടയിലായിരിക്കണം (a-z, 0-9, _, . മാത്രം)."
+        };
+    }
+    if (!USERNAME_PATTERN.test(clean)) {
+        return {
+            valid: false,
+            username: clean,
+            error: "ഇംഗ്ലീഷ് ചെറിയ അക്ഷരങ്ങൾ (a-z), അക്കങ്ങൾ (0-9), _ . എന്നിവ മാത്രമേ ഉപയോഗിക്കാവൂ."
+        };
+    }
+    return { valid: true, username: clean, error: "" };
+}
+
+export function evaluatePasswordStrength(password = "") {
+    const value = String(password || "");
+    if (value.length < 8) {
+        return {
+            valid: false,
+            score: 0,
+            label: "കുറഞ്ഞത് 8 അക്ഷരങ്ങൾ വേണം",
+            tone: "weak"
+        };
+    }
+    let score = 1;
+    if (value.length >= 10) score++;
+    if (/[A-Z]/.test(value) && /[a-z]/.test(value)) score++;
+    if (/[0-9]/.test(value)) score++;
+    if (/[^A-Za-z0-9]/.test(value)) score++;
+
+    if (score >= 4) {
+        return { valid: true, score: 3, label: "ശക്തമായ പാസ്‌വേഡ്", tone: "strong" };
+    }
+    if (score >= 2) {
+        return { valid: true, score: 2, label: "മികച്ച പാസ്‌വേഡ്", tone: "good" };
+    }
+    return {
+        valid: true,
+        score: 1,
+        label: "സാധാരണ പാസ്‌വേഡ് (അക്കങ്ങളോ ചിഹ്നങ്ങളോ ചേർത്താൽ കൂടുതൽ സുരക്ഷിതം)",
+        tone: "fair"
+    };
+}
+
+export function getFriendlyMalayalamAuthError(err, context = "login") {
+    const code = String(err?.code || "").toLowerCase().trim();
+    const rawMsg = String(err?.message || "").toLowerCase();
+
+    if (code === "username_taken" || rawMsg.includes("ഈ പേര് ലഭ്യമല്ല")) {
+        return "ഈ പേര് ലഭ്യമല്ല";
+    }
+    if (code === "email_not_verified") {
+        return "ദയവായി ആദ്യം നിങ്ങളുടെ ഇമെയിൽ വെരിഫൈ ചെയ്യൂ.";
+    }
+    if (code === "rate_limited" || code === "auth/too-many-requests") {
+        return "നിരവധി തവണ തെറ്റായ ശ്രമങ്ങൾ നടന്നു. കുറച്ച് സമയത്തിന് ശേഷം വീണ്ടും ശ്രമിക്കുക.";
+    }
+    if (code === "auth/weak-password") {
+        return "പാസ്‌വേഡ് ശക്തമല്ല. കുറഞ്ഞത് 8 അക്ഷരങ്ങൾ ഉപയോഗിക്കുക.";
+    }
+    if (code === "auth/email-already-in-use") {
+        return "ഈ ഇമെയിൽ ഉപയോഗിച്ച് അക്കൗണ്ട് ഇതിനകം ഉണ്ട്. ദയവായി ലോഗിൻ ചെയ്യുക.";
+    }
+    if (code === "auth/invalid-email" && context === "signup") {
+        return "ദയവായി സാധുവായ ഇമെയിൽ വിലാസം നൽകുക.";
+    }
+    if (
+        code === "auth/network-request-failed" ||
+        err?.name === "TypeError" ||
+        rawMsg.includes("failed to fetch") ||
+        rawMsg.includes("network")
+    ) {
+        return "ഇന്റർനെറ്റ് ബന്ധം ലഭ്യമല്ല. കണക്ഷൻ പരിശോധിച്ച ശേഷം വീണ്ടും ശ്രമിക്കുക.";
+    }
+
+    if (
+        context === "login" ||
+        code === "auth/invalid-credential" ||
+        code === "auth/invalid-login-credentials" ||
+        code === "auth/wrong-password" ||
+        code === "auth/user-not-found" ||
+        code === "invalid_credentials"
+    ) {
+        return GENERIC_CREDENTIAL_ERROR;
+    }
+
+    return err?.message && /[\u0D00-\u0D7F]/.test(err.message)
+        ? err.message
+        : "അക്കൗണ്ട് പ്രക്രിയ പൂർത്തിയാക്കാൻ സാധിച്ചില്ല. ദയവായി വീണ്ടും ശ്രമിക്കുക.";
+}
+
+/**
+ * Checks instant username availability against usernames/{username} without leaking any user emails
+ */
+export async function checkUsernameAvailable(rawUsername) {
+    const check = validateUsernameFormat(rawUsername);
+    if (!check.valid) {
+        return { available: false, username: check.username, reason: check.error };
+    }
+    try {
+        const snap = await getDoc(doc(db, "usernames", check.username));
+        if (snap.exists()) {
+            return { available: false, username: check.username, reason: "ഈ പേര് ലഭ്യമല്ല" };
+        }
+        return { available: true, username: check.username, reason: "ഉപയോഗിക്കാം" };
+    } catch (_) {
+        try {
+            const res = await fetch("/api/resolve-login", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ action: "check", identifier: check.username })
+            });
+            if (res.ok) {
+                const json = await res.json();
+                return {
+                    available: Boolean(json?.available),
+                    username: check.username,
+                    reason: json?.available ? "ഉപയോഗിക്കാം" : "ഈ പേര് ലഭ്യമല്ല"
+                };
+            }
+        } catch (_) {}
+        return { available: false, username: check.username, reason: "പരിശോധിക്കാൻ സാധിച്ചില്ല" };
+    }
+}
+
+/**
+ * Reader Signup with Name, atomic Unique Username, Email, Password, and Malayalam Verification Email
+ */
+export async function registerReaderAccount({ name, username, email, password }) {
+    const cleanName = String(name || "").trim();
+    const cleanEmail = String(email || "").trim().toLowerCase();
+    const usernameCheck = validateUsernameFormat(username);
+
+    if (!cleanName || cleanName.length < 2) {
+        throw new Error("ദയവായി നിങ്ങളുടെ പേര് നൽകുക.");
+    }
+    if (!usernameCheck.valid) {
+        throw new Error(usernameCheck.error);
+    }
+    if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+        throw new Error("ദയവായി സാധുവായ ഇമെയിൽ വിലാസം നൽകുക.");
+    }
+    const strength = evaluatePasswordStrength(password);
+    if (!strength.valid) {
+        throw new Error(strength.label);
+    }
+
+    const cleanUsername = usernameCheck.username;
+    const precheck = await checkUsernameAvailable(cleanUsername);
+    if (!precheck.available && precheck.reason === "ഈ പേര് ലഭ്യമല്ല") {
+        const err = new Error("ഈ പേര് ലഭ്യമല്ല");
+        err.code = "USERNAME_TAKEN";
+        throw err;
+    }
+
+    const authMod = await loadFirebaseAuth();
+    const firestoreSdk = await loadFirebaseFirestoreSdk();
+    const { auth, createUserWithEmailAndPassword, updateProfile, sendEmailVerification } = authMod;
+    auth.languageCode = "ml";
+
+    const cred = await createUserWithEmailAndPassword(auth, cleanEmail, password);
+    const fbUser = cred.user;
+
+    try {
+        await updateProfile(fbUser, { displayName: cleanName });
+    } catch (_) {}
+
+    const runTx = firestoreSdk?.runTransaction;
+    try {
+        if (typeof runTx === "function") {
+            await runTx(db, async (tx) => {
+                const usernameRef = doc(db, "usernames", cleanUsername);
+                const existingUsername = await tx.get(usernameRef);
+                if (existingUsername.exists()) {
+                    const takenErr = new Error("ഈ പേര് ലഭ്യമല്ല");
+                    takenErr.code = "USERNAME_TAKEN";
+                    throw takenErr;
+                }
+                const userRef = doc(db, "users", fbUser.uid);
+                tx.set(usernameRef, {
+                    uid: fbUser.uid,
+                    createdAt: serverTimestamp()
+                });
+                tx.set(userRef, {
+                    uid: fbUser.uid,
+                    displayName: cleanName,
+                    name: cleanName,
+                    username: cleanUsername,
+                    email: cleanEmail,
+                    provider: "password",
+                    providerId: "password",
+                    role: "reader",
+                    createdAt: serverTimestamp(),
+                    lastLoginAt: serverTimestamp(),
+                    lastLogin: serverTimestamp(),
+                    lastActive: serverTimestamp(),
+                    loginCount: 1
+                }, { merge: true });
+            });
+        } else {
+            await setDoc(doc(db, "usernames", cleanUsername), {
+                uid: fbUser.uid,
+                createdAt: serverTimestamp()
+            });
+        }
+    } catch (txErr) {
+        try {
+            if (typeof authMod?.deleteUser === "function") {
+                await authMod.deleteUser(fbUser);
+            } else if (typeof fbUser.delete === "function") {
+                await fbUser.delete();
+            }
+        } catch (_) {}
+        const msg = String(txErr?.message || "").toLowerCase();
+        if (txErr?.code === "USERNAME_TAKEN" || txErr?.code === "permission-denied" || msg.includes("already exists")) {
+            const err = new Error("ഈ പേര് ലഭ്യമല്ല");
+            err.code = "USERNAME_TAKEN";
+            throw err;
+        }
+        throw txErr;
+    }
+
+    let verificationSent = false;
+    try {
+        auth.languageCode = "ml";
+        await sendEmailVerification(fbUser);
+        verificationSent = true;
+    } catch (verErr) {
+        console.warn("[Auth] Failed to send verification email at signup:", verErr?.message || verErr);
+    }
+
+    const profile = {
+        ...mapFirebaseUser(fbUser),
+        name: cleanName,
+        displayName: cleanName,
+        username: cleanUsername,
+        emailVerified: fbUser.emailVerified === true
+    };
+    rotateSessionToken();
+    safeSaveAuthUser(profile);
+    await claimActiveDeviceSession(profile, { rotate: false });
+    ensureRealtimeSessionWatcher(profile.uid);
+    return { profile, verificationSent };
+}
+
+/**
+ * Primary Reader Login via Username (server-side /api/resolve-login custom token) or Email + Password.
+ * Always produces the same generic Malayalam error on wrong/unknown credentials.
+ */
+export async function signInReader(identifier, password) {
+    const cleanIdentifier = String(identifier || "").trim().toLowerCase();
+    const rawPassword = String(password || "");
+    if (!cleanIdentifier || !rawPassword) {
+        const err = new Error(GENERIC_CREDENTIAL_ERROR);
+        err.code = "INVALID_CREDENTIALS";
+        throw err;
+    }
+
+    const authMod = await loadFirebaseAuth();
+    const { auth, signInWithEmailAndPassword, signInWithCustomToken } = authMod;
+    auth.languageCode = "ml";
+
+    let firebaseUser = null;
+
+    if (cleanIdentifier.includes("@")) {
+        try {
+            const res = await signInWithEmailAndPassword(auth, cleanIdentifier, rawPassword);
+            firebaseUser = res.user;
+        } catch (err) {
+            const code = String(err?.code || "").toLowerCase();
+            if (code === "auth/too-many-requests" || code === "auth/network-request-failed") {
+                throw new Error(getFriendlyMalayalamAuthError(err, "login"));
+            }
+            const credErr = new Error(GENERIC_CREDENTIAL_ERROR);
+            credErr.code = "INVALID_CREDENTIALS";
+            throw credErr;
+        }
+    } else {
+        const check = validateUsernameFormat(cleanIdentifier);
+        if (!check.valid) {
+            const credErr = new Error(GENERIC_CREDENTIAL_ERROR);
+            credErr.code = "INVALID_CREDENTIALS";
+            throw credErr;
+        }
+
+        let response;
+        try {
+            response = await fetch("/api/resolve-login", {
+                method: "POST",
+                cache: "no-store",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                    action: "login",
+                    identifier: check.username,
+                    password: rawPassword
+                })
+            });
+        } catch (netErr) {
+            throw new Error(getFriendlyMalayalamAuthError(netErr, "login"));
+        }
+
+        const payload = await response.json().catch(() => ({}));
+        if (response.status === 429 || payload?.code === "RATE_LIMITED") {
+            const rateErr = new Error(payload?.error || "നിരവധി തവണ തെറ്റായ ശ്രമങ്ങൾ നടന്നു. 15 മിനിറ്റിന് ശേഷം വീണ്ടും ശ്രമിക്കുക.");
+            rateErr.code = "RATE_LIMITED";
+            throw rateErr;
+        }
+        if (!response.ok || !payload?.customToken) {
+            const credErr = new Error(GENERIC_CREDENTIAL_ERROR);
+            credErr.code = "INVALID_CREDENTIALS";
+            throw credErr;
+        }
+
+        try {
+            const res = await signInWithCustomToken(auth, payload.customToken);
+            firebaseUser = res.user;
+        } catch (tokenErr) {
+            const credErr = new Error(GENERIC_CREDENTIAL_ERROR);
+            credErr.code = "INVALID_CREDENTIALS";
+            throw credErr;
+        }
+    }
+
+    let profile = mapFirebaseUser(firebaseUser);
+    const firestoreProfile = await fetchUserProfileFromFirestore(firebaseUser.uid);
+    if (firestoreProfile) {
+        profile = mergeStoredProfileFields(profile, firestoreProfile, { preferSource: true });
+    }
+    rotateSessionToken();
+    safeSaveAuthUser(profile);
+    await claimActiveDeviceSession(profile, { rotate: false });
+    recordUserLoginSession(profile, { existingProfile: firestoreProfile }).catch(() => {});
+    ensureRealtimeSessionWatcher(profile.uid);
+    return profile;
+}
+
+export async function sendReaderPasswordReset(identifierOrEmail) {
+    const clean = String(identifierOrEmail || "").trim().toLowerCase();
+    if (!clean) {
+        throw new Error("ദയവായി നിങ്ങളുടെ ഉപയോക്തൃനാമം അല്ലെങ്കിൽ ഇമെയിൽ നൽകുക.");
+    }
+    const authMod = await loadFirebaseAuth();
+    const { auth, sendPasswordResetEmail } = authMod;
+    auth.languageCode = "ml";
+
+    if (clean.includes("@")) {
+        try {
+            await sendPasswordResetEmail(auth, clean);
+        } catch (err) {
+            const code = String(err?.code || "").toLowerCase();
+            if (code === "auth/network-request-failed" || code === "auth/too-many-requests" || code === "auth/invalid-email") {
+                throw new Error(getFriendlyMalayalamAuthError(err, "reset"));
+            }
+        }
+        return "അക്കൗണ്ട് നിലവിലുണ്ടെങ്കിൽ, പാസ്‌വേഡ് റീസെറ്റ് ചെയ്യാനുള്ള ലിങ്ക് ഇമെയിലിലേക്ക് അയച്ചിട്ടുണ്ട്.";
+    }
+
+    const res = await fetch("/api/resolve-login", {
+        method: "POST",
+        cache: "no-store",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "reset", identifier: clean })
+    });
+    const data = await res.json().catch(() => ({}));
+    if (res.status === 429) {
+        throw new Error(data?.error || "നിരവധി തവണ ശ്രമിച്ചു. 15 മിനിറ്റിന് ശേഷം വീണ്ടും ശ്രമിക്കുക.");
+    }
+    return data?.message || "അക്കൗണ്ട് നിലവിലുണ്ടെങ്കിൽ, പാസ്‌വേഡ് റീസെറ്റ് ചെയ്യാനുള്ള ലിങ്ക് ഇമെയിലിലേക്ക് അയച്ചിട്ടുണ്ട്.";
+}
+
+export async function resendVerificationEmailForCurrentUser() {
+    const authMod = await loadFirebaseAuth();
+    const { auth, sendEmailVerification } = authMod;
+    const current = auth?.currentUser;
+    if (!current) {
+        throw new Error("ദയവായി ആദ്യം ലോഗിൻ ചെയ്യൂ.");
+    }
+    auth.languageCode = "ml";
+    await sendEmailVerification(current);
+    return { ok: true, email: current.email || "" };
+}
+
+export async function reloadCurrentUserVerification() {
+    const authMod = await loadFirebaseAuth();
+    const { auth } = authMod;
+    const current = auth?.currentUser;
+    if (!current) {
+        return null;
+    }
+    if (typeof current.reload === "function") {
+        await current.reload();
+    } else if (typeof authMod.reload === "function") {
+        await authMod.reload(current);
+    }
+    const refreshed = auth.currentUser || current;
+    if (refreshed.emailVerified) {
+        await refreshed.getIdToken(true).catch(() => "");
+    }
+    const cached = getCachedAuthUser();
+    let profile = mergeStoredProfileFields(mapFirebaseUser(refreshed), cached || {}, { preferSource: false });
+    profile.emailVerified = refreshed.emailVerified === true;
+    safeSaveAuthUser(profile);
+    authStateSubscribers.forEach(cb => { try { cb(profile); } catch (_) {} });
     return profile;
 }
 
