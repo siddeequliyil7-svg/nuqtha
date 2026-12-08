@@ -959,6 +959,119 @@ export function initAdminUsersAndViewAnalytics() {
             void fetchStatsAndPurchasesAndUsers({ showErrors: false });
         }
     }).catch(() => {});
+
+    // Analytics Backup & Reset Wiring
+    let backupDownloaded = false;
+    const downloadBackupBtn = document.getElementById("download-analytics-backup-btn");
+    const triggerResetBtn = document.getElementById("trigger-analytics-reset-btn");
+    const resetModal = document.getElementById("analytics-reset-modal");
+    const resetConfirmInput = document.getElementById("analytics-reset-confirm-input");
+    const confirmResetBtn = document.getElementById("confirm-execute-reset-btn");
+    const resetStatusHint = document.getElementById("reset-status-hint");
+
+    downloadBackupBtn?.addEventListener("click", async () => {
+        await runAction(downloadBackupBtn, async () => {
+            const token = await getAdminBearerToken();
+            const res = await fetch("/api/admin-reset-analytics", {
+                method: "POST",
+                headers: {
+                    "Content-Type": "application/json",
+                    Authorization: `Bearer ${token}`
+                },
+                body: JSON.stringify({ action: "backup" })
+            });
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok) throw new Error(data?.error || `HTTP ${res.status}`);
+
+            const jsonStr = JSON.stringify(data.backup, null, 2);
+            const blob = new Blob([jsonStr], { type: "application/json;charset=utf-8;" });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement("a");
+            a.href = url;
+            a.download = `nuqtha-analytics-backup-${new Date().toISOString().slice(0, 10)}.json`;
+            document.body.appendChild(a);
+            a.click();
+            a.remove();
+            setTimeout(() => URL.revokeObjectURL(url), 1000);
+
+            backupDownloaded = true;
+            if (triggerResetBtn) {
+                triggerResetBtn.disabled = false;
+                triggerResetBtn.className = "px-4 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold font-english transition cursor-pointer shadow-sm";
+            }
+            if (resetStatusHint) {
+                resetStatusHint.textContent = "Backup downloaded successfully. Ready to execute reset.";
+                resetStatusHint.className = "text-[11px] text-emerald-700 font-english font-bold";
+            }
+            showAdminToast("Analytics backup JSON downloaded successfully.", "success");
+        }, {
+            loadingText: "Downloading backup...",
+            successMsg: "Backup downloaded.",
+            rethrow: false
+        });
+    });
+
+    triggerResetBtn?.addEventListener("click", () => {
+        if (!backupDownloaded) {
+            showAdminToast("Please download the analytics backup first.", "error");
+            return;
+        }
+        if (resetModal) {
+            resetModal.classList.remove("hidden");
+            if (resetConfirmInput) resetConfirmInput.value = "";
+            if (confirmResetBtn) confirmResetBtn.disabled = true;
+        }
+    });
+
+    const closeResetModal = () => resetModal?.classList.add("hidden");
+    document.getElementById("close-reset-modal-btn")?.addEventListener("click", closeResetModal);
+    document.getElementById("cancel-reset-modal-btn")?.addEventListener("click", closeResetModal);
+    resetModal?.addEventListener("click", (e) => {
+        if (e.target?.id === "analytics-reset-modal") closeResetModal();
+    });
+
+    resetConfirmInput?.addEventListener("input", (e) => {
+        const val = String(e.target?.value || "").trim().toUpperCase();
+        if (confirmResetBtn) {
+            confirmResetBtn.disabled = val !== "RESET";
+        }
+    });
+
+    confirmResetBtn?.addEventListener("click", async () => {
+        if (resetConfirmInput?.value?.trim().toUpperCase() !== "RESET") return;
+        await runAction(confirmResetBtn, async () => {
+            const token = await getAdminBearerToken();
+            const res = await fetch("/api/admin-reset-analytics", {
+                method: "POST",
+                headers: {
+                    "Content-Type": "application/json",
+                    Authorization: `Bearer ${token}`
+                },
+                body: JSON.stringify({ action: "reset", confirmation: "RESET", backupDownloaded })
+            });
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok) throw new Error(data?.error || `HTTP ${res.status}`);
+
+            closeResetModal();
+            backupDownloaded = false;
+            if (triggerResetBtn) {
+                triggerResetBtn.disabled = true;
+                triggerResetBtn.className = "px-4 py-2.5 rounded-xl bg-rose-600 text-white text-xs font-bold font-english transition opacity-50 cursor-not-allowed shadow-sm";
+            }
+            if (resetStatusHint) {
+                resetStatusHint.textContent = "Disabled until backup JSON is downloaded. Requires typing 'RESET' to confirm.";
+                resetStatusHint.className = "text-[11px] text-rose-800 font-english";
+            }
+
+            const rep = data.report || {};
+            showAdminToast(`Analytics reset complete: Deleted ${rep.deletedStatsCount || 0} stats, ${rep.deletedHistoryCount || 0} history logs, reset ${rep.resetUsersCount || 0} users.`, "success");
+            await fetchStatsAndPurchasesAndUsers({ showErrors: true });
+        }, {
+            loadingText: "Resetting analytics...",
+            successMsg: "Analytics reset successfully.",
+            rethrow: false
+        });
+    });
 }
 
 export async function refreshAdminAnalyticsData() {

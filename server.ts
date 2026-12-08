@@ -1,6 +1,7 @@
 import express from 'express';
 import dotenv from 'dotenv';
 import path from 'path';
+import fs from 'node:fs';
 import { fileURLToPath } from 'url';
 import { GoogleGenAI } from '@google/genai';
 
@@ -17,6 +18,25 @@ const PORT = Number(process.env.PORT) || 3000;
 // Initialize Gemini API client
 const apiKey = process.env.GEMINI_API_KEY || '';
 const ai = new GoogleGenAI({ apiKey });
+
+// Generic Express handler for /api/* endpoints mapped to api/*.js
+app.all('/api/:route', async (req, res) => {
+  try {
+    const routeName = req.params.route;
+    const apiPath = path.join(__dirname, 'api', `${routeName}.js`);
+    if (fs.existsSync(apiPath)) {
+      const mod = await import(`./api/${routeName}.js`);
+      const handler = mod.default || mod;
+      if (typeof handler === 'function') {
+        return await handler(req, res);
+      }
+    }
+    return res.status(404).json({ error: `API route /api/${routeName} not found` });
+  } catch (err: any) {
+    console.error(`API Route Error [/api/${req.params.route}]:`, err);
+    return res.status(500).json({ error: err.message || 'Internal API Error' });
+  }
+});
 
 // API Endpoint for AI Reflection / Answers / Tafseer
 app.post('/api/ai/generate', async (req, res) => {
