@@ -1,0 +1,11 @@
+.env
+.env.*
+.roo-cline-settings.json
+node_modules/
+__pycache__/
+*.pyc
+.venv/
+dist/
+build/
+public/assets/aistudio/
+.aistudio/
