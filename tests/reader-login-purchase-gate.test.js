@@ -482,7 +482,10 @@ async function runTests() {
             await createOrderHandler({
                 method: "POST",
                 headers: { authorization: "Bearer token_verified" },
-                body: { bookId: "2RfPIDoGeKrEjk14hRBL" }
+                body: {
+                    bookId: "2RfPIDoGeKrEjk14hRBL",
+                    buyerDetails: { name: "Salman Reader", mobile: "9876543210", place: "Tirur", district: "മലപ്പുറം" }
+                }
             }, rOrderVerified);
             assert.equal(rOrderVerified.statusCode, 200);
             assert.equal(rOrderVerified.body.keyId, "rzp_test_nuqtha_key");

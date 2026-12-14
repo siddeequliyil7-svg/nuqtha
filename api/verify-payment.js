@@ -10,8 +10,10 @@ import crypto from "crypto";
 import {
     applyApiSecurityHeaders,
     getRazorpayServerConfig,
+    normalizeIndianMobile,
     parseJsonRequestBody,
     resolveBookForCheckout,
+    sanitizeBuyerText,
     sanitizeServerString,
     timingSafeHexEquals,
     tryGetAuthenticatedAdmin,
@@ -91,6 +93,13 @@ export default async function handler(req, res) {
         const authoritativeTitle = book?.title || sanitizeServerString(body.bookTitle, 150, "Premium Book");
         const authoritativeAmount = book?.price || (Number(body.amount) || 0);
 
+        const rawBuyer = body?.buyerDetails || body || {};
+        const buyerName = sanitizeBuyerText(rawBuyer.buyerName || rawBuyer.name || authUser.name || "", 60);
+        const mobileCheck = normalizeIndianMobile(rawBuyer.buyerMobile || rawBuyer.mobile || "");
+        const buyerMobile = mobileCheck.valid ? mobileCheck.mobile : "";
+        const buyerPlace = sanitizeBuyerText(rawBuyer.buyerPlace || rawBuyer.place || "", 80);
+        const buyerDistrict = sanitizeBuyerText(rawBuyer.buyerDistrict || rawBuyer.district || "", 50);
+
         const persistResult = await upsertPurchaseRecord({
             uid: authUser.uid,
             bookId: book?.id || cleanBookId,
@@ -103,7 +112,11 @@ export default async function handler(req, res) {
             orderId: cleanOrderId,
             source: "client_verified",
             verified: true,
-            userIdToken: authUser.idToken
+            userIdToken: authUser.idToken,
+            buyerName,
+            buyerMobile,
+            buyerPlace,
+            buyerDistrict
         });
 
         return res.status(200).json({

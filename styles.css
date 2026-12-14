@@ -4331,6 +4331,25 @@ html.dark {
     font-weight: 800;
 }
 .book-unlock-button:hover { filter: brightness(.92); }
+.book-unlock-button.is-paid {
+    display: inline-flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 2px;
+    min-height: 56px;
+    padding: 10px 20px;
+    border-radius: 16px;
+    border: 1px solid rgba(16, 185, 129, 0.35);
+    background: linear-gradient(135deg, #047857 0%, #065f46 55%, #14532d 100%);
+    color: #ffffff;
+    box-shadow: 0 10px 24px -6px rgba(6, 78, 59, 0.35);
+    transition: transform .15s ease, filter .15s ease, box-shadow .15s ease;
+    cursor: pointer;
+}
+.book-unlock-button.is-paid:hover { filter: brightness(1.04); box-shadow: 0 12px 26px -6px rgba(6, 78, 59, 0.45); }
+.book-unlock-button.is-paid:active { transform: scale(0.985); filter: brightness(0.95); }
+.book-unlock-button.is-paid:disabled { opacity: 0.5; cursor: not-allowed; }
 
 .chapter-card-link { color: var(--book-hero-text); }
 .chapter-card-link .chapter-thumbnail {

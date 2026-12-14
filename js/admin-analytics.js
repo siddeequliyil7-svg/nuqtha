@@ -628,7 +628,10 @@ async function openUserDetailModal(uid) {
                             <div class="flex items-center justify-between p-3 rounded-xl bg-emerald-50/70 border border-emerald-200 text-xs font-english">
                                 <div>
                                     <div class="font-bold text-emerald-950">${escapeAdminAnalyticsHtml(p.bookTitle || p.bookId || "Paid Book")}</div>
-                                    <div class="text-[10px] text-emerald-800">Payment: ${escapeAdminAnalyticsHtml(p.paymentId || "Verified")} &bull; ${escapeAdminAnalyticsHtml(formatDateTimeShort(parseTimestampMillis(p.createdAt)))}</div>
+                                    <div class="text-[10px] text-emerald-800 mt-0.5">
+                                        👤 ${escapeAdminAnalyticsHtml(p.buyerName || name)} &bull; 📞 ${escapeAdminAnalyticsHtml(p.buyerMobile || "—")} &bull; 📍 ${escapeAdminAnalyticsHtml(p.buyerPlace || "—")}${p.buyerDistrict ? `, ${escapeAdminAnalyticsHtml(p.buyerDistrict)}` : ""}
+                                    </div>
+                                    <div class="text-[10px] text-emerald-800 mt-0.5">Payment: ${escapeAdminAnalyticsHtml(p.paymentId || "Verified")} &bull; ${escapeAdminAnalyticsHtml(formatDateTimeShort(parseTimestampMillis(p.createdAt)))}</div>
                                 </div>
                                 <span class="font-black text-emerald-800">₹${Number(p.amount || 0)}</span>
                             </div>

@@ -387,7 +387,10 @@ async function runTests() {
                 {
                     method: "POST",
                     headers: { authorization: "Bearer reader_token" },
-                    body: { bookId: "book1" }
+                    body: {
+                        bookId: "book1",
+                        buyerDetails: { name: "Reader One", mobile: "9876543210", place: "Tirur", district: "മലപ്പുറം" }
+                    }
                 },
                 rzpHtmlFailureRes
             );
@@ -437,7 +440,10 @@ async function runTests() {
                 {
                     method: "POST",
                     headers: { authorization: "Bearer reader_token" },
-                    body: { bookId: "book1" }
+                    body: {
+                        bookId: "book1",
+                        buyerDetails: { name: "Reader One", mobile: "9876543210", place: "Tirur" }
+                    }
                 },
                 reader500Res
             );
@@ -450,7 +456,10 @@ async function runTests() {
                 {
                     method: "POST",
                     headers: { authorization: "Bearer verified_admin_token" },
-                    body: { bookId: "book1" }
+                    body: {
+                        bookId: "book1",
+                        buyerDetails: { name: "Admin Reader", mobile: "9876543210", place: "Tirur" }
+                    }
                 },
                 admin500Res
             );
@@ -512,7 +521,8 @@ async function runTests() {
                     body: {
                         bookId: "legacy_article_book_id",
                         bookSlug: "umaviyya-khilaaphathth",
-                        alternateBookIds: ["legacy_article_book_id", "2RfPIDoGeKrEjk14hRBL"]
+                        alternateBookIds: ["legacy_article_book_id", "2RfPIDoGeKrEjk14hRBL"],
+                        buyerDetails: { name: "Reader One", mobile: "+91 9876543210", place: "Kozhikode" }
                     }
                 },
                 mergedBookRes
@@ -613,7 +623,14 @@ async function runTests() {
 
                 const reader401Res = createMockRes();
                 await createOrderHandler(
-                    { method: "POST", headers: { authorization: "Bearer reader_token" }, body: { bookId: "book1" } },
+                    {
+                        method: "POST",
+                        headers: { authorization: "Bearer reader_token" },
+                        body: {
+                            bookId: "book1",
+                            buyerDetails: { name: "Reader One", mobile: "9876543210", place: "Tirur" }
+                        }
+                    },
                     reader401Res
                 );
                 assert.equal(reader401Res.statusCode, 502);
@@ -622,7 +639,14 @@ async function runTests() {
 
                 const admin401Res = createMockRes();
                 await createOrderHandler(
-                    { method: "POST", headers: { authorization: "Bearer verified_admin_token" }, body: { bookId: "book1" } },
+                    {
+                        method: "POST",
+                        headers: { authorization: "Bearer verified_admin_token" },
+                        body: {
+                            bookId: "book1",
+                            buyerDetails: { name: "Admin Reader", mobile: "9876543210", place: "Tirur" }
+                        }
+                    },
                     admin401Res
                 );
                 assert.equal(admin401Res.statusCode, 502);

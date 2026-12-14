@@ -12,9 +12,11 @@ import {
     getRazorpayServerConfig,
     getServiceAccountAccessToken,
     parseJsonRequestBody,
+    persistOrderRecord,
     resolveBookForCheckout,
     sanitizeServerString,
     tryGetAuthenticatedAdmin,
+    validateBuyerDetails,
     verifyFirebaseIdToken
 } from "../js/server-firebase.js";
 
@@ -279,6 +281,20 @@ export default async function handler(req, res) {
             });
         }
 
+        const buyerCheck = validateBuyerDetails(body?.buyerDetails);
+        if (!buyerCheck.valid) {
+            return res.status(400).json({
+                error: buyerCheck.error,
+                code: buyerCheck.code
+            });
+        }
+        const {
+            name: buyerName,
+            mobile: buyerMobile,
+            place: buyerPlace,
+            district: buyerDistrict
+        } = buyerCheck.details;
+
         const serviceToken = await getServiceAccountAccessToken().catch(() => null);
         const book = await resolveBookForCheckout(bookId || bookSlug, serviceToken || authUser.idToken, {
             bookSlug,
@@ -313,7 +329,11 @@ export default async function handler(req, res) {
             bookTitle: String(book.title || "Premium Book").slice(0, 120),
             userId: authUser.uid,
             userEmail: authUser.email || "",
-            userName: (authUser.name || "Reader").slice(0, 100)
+            userName: (authUser.name || "Reader").slice(0, 100),
+            buyerName,
+            buyerMobile,
+            buyerPlace,
+            buyerDistrict
         };
 
         const rzpResult = await createRazorpayOrder({
@@ -355,6 +375,26 @@ export default async function handler(req, res) {
         }
 
         const rzpData = rzpResult.data;
+
+        if (serviceToken) {
+            await persistOrderRecord({
+                orderId: rzpData.id,
+                bookId: book.id,
+                bookTitle: book.title,
+                uid: authUser.uid,
+                userEmail: authUser.email || "",
+                userName: authUser.name || buyerName,
+                buyerName,
+                buyerMobile,
+                buyerPlace,
+                buyerDistrict,
+                amount: book.price,
+                amountPaise,
+                currency: rzpData.currency || "INR",
+                status: "created",
+                serviceToken
+            }).catch(() => null);
+        }
 
         return res.status(200).json({
             orderId: rzpData.id,

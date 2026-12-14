@@ -169,13 +169,20 @@ export function filterSortPaginateUsers(
         const uid = String(u.uid || u.id || "");
         const name = String(u.displayName || u.name || "").toLowerCase();
         const email = String(u.email || "").toLowerCase();
-        const paidCount = (purchasesByUid.get(uid) || []).length;
+        const userPurchases = purchasesByUid.get(uid) || [];
+        const paidCount = userPurchases.length;
 
         if (filter === "paid" && paidCount === 0) continue;
         if (filter === "free" && paidCount > 0) continue;
 
         if (cleanSearch) {
-            const matches = name.includes(cleanSearch) || email.includes(cleanSearch) || uid.toLowerCase().includes(cleanSearch);
+            const purchaseMatches = userPurchases.some((p) =>
+                String(p?.buyerName || "").toLowerCase().includes(cleanSearch) ||
+                String(p?.buyerMobile || "").toLowerCase().includes(cleanSearch) ||
+                String(p?.buyerPlace || "").toLowerCase().includes(cleanSearch) ||
+                String(p?.buyerDistrict || "").toLowerCase().includes(cleanSearch)
+            );
+            const matches = name.includes(cleanSearch) || email.includes(cleanSearch) || uid.toLowerCase().includes(cleanSearch) || purchaseMatches;
             if (!matches) continue;
         }
         filtered.push(u);
@@ -226,7 +233,10 @@ export function buildUsersCsv(usersList = [], purchasesByUid = new Map()) {
         "Login Count",
         "Paid Books/Chapters",
         "Last Device",
-        "Last Viewed Item"
+        "Last Viewed Item",
+        "Buyer Name",
+        "Buyer Mobile",
+        "Buyer Place"
     ];
     const rows = [headers.map(escapeCsvCell).join(",")];
 
@@ -235,7 +245,21 @@ export function buildUsersCsv(usersList = [], purchasesByUid = new Map()) {
         const uid = String(u.uid || u.id || "");
         const firstMs = resolveUserFirstLoginMs(u);
         const lastMs = resolveUserLastLoginMs(u);
-        const paidCount = (purchasesByUid.get(uid) || []).length;
+        const userPurchases = purchasesByUid.get(uid) || [];
+        const paidCount = userPurchases.length;
+        const sortedPurchases = [...userPurchases].sort((a, b) =>
+            parseAnalyticsTimestampMs(b?.createdAt) - parseAnalyticsTimestampMs(a?.createdAt)
+        );
+        const latestBuyerPurchase =
+            sortedPurchases.find((p) => p?.buyerName || p?.buyerMobile || p?.buyerPlace) ||
+            sortedPurchases[0] ||
+            {};
+        const buyerName = latestBuyerPurchase.buyerName || (paidCount ? (u.displayName || u.name || "") : "");
+        const buyerMobile = latestBuyerPurchase.buyerMobile || "";
+        const buyerPlace = latestBuyerPurchase.buyerDistrict
+            ? `${latestBuyerPurchase.buyerPlace || ""}${latestBuyerPurchase.buyerPlace ? ", " : ""}${latestBuyerPurchase.buyerDistrict}`
+            : (latestBuyerPurchase.buyerPlace || "");
+
         const lastViewed = u.lastViewedItem?.title
             ? `${u.lastViewedItem.title} (${u.lastViewedItem.itemType || "article"})`
             : "";
@@ -250,7 +274,10 @@ export function buildUsersCsv(usersList = [], purchasesByUid = new Map()) {
             Number(u.loginCount || 1),
             paidCount,
             u.lastDevice || u.sessionDeviceLabel || "",
-            lastViewed
+            lastViewed,
+            buyerName,
+            buyerMobile,
+            buyerPlace
         ].map(escapeCsvCell).join(","));
     }
 

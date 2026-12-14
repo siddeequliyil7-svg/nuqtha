@@ -166,6 +166,22 @@ service cloud.firestore {
           && (!request.resource.data.keys().hasAny(['coverThumbUrl']) || (request.resource.data.coverThumbUrl is string && request.resource.data.coverThumbUrl.size() <= 2000))
           && (!request.resource.data.keys().hasAny(['category']) || (request.resource.data.category is string && request.resource.data.category.size() <= 100));
       }
+
+      match /billing/{billingId} {
+        allow read: if request.auth != null && request.auth.uid == userId;
+        allow create, update: if request.auth != null
+          && request.auth.uid == userId
+          && isValidUserId(userId)
+          && billingId == 'default'
+          && incoming().keys().hasOnly(['name', 'mobile', 'place', 'district', 'updatedAt'])
+          && incoming().keys().hasAll(['name', 'mobile', 'place'])
+          && incoming().name is string && incoming().name.size() >= 2 && incoming().name.size() <= 60
+          && incoming().mobile is string && incoming().mobile.matches('^[6-9][0-9]{9}$')
+          && incoming().place is string && incoming().place.size() >= 2 && incoming().place.size() <= 80
+          && (!incoming().keys().hasAny(['district']) || (incoming().district is string && incoming().district.size() <= 50))
+          && (!incoming().keys().hasAny(['updatedAt']) || incoming().updatedAt == request.time);
+        allow delete: if request.auth != null && request.auth.uid == userId;
+      }
     }
 
     match /usernames/{username} {
@@ -201,6 +217,11 @@ service cloud.firestore {
         && request.resource.data.orderId is string
         && request.resource.data.status == 'completed';
       allow update, delete: if isApprovedAdmin();
+    }
+
+    match /orders/{orderId} {
+      allow read: if isApprovedAdmin();
+      allow write: if false;
     }
 
     match /stats/{statId} {

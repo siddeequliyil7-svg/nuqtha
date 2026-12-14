@@ -3199,8 +3199,10 @@
                                     <p class="book-unlock-description font-['Noto_Sans_Malayalam']">${isFree ? 'വായിക്കാൻ ദയവായി ലോഗിൻ ചെയ്ത് ഇമെയിൽ വെരിഫൈ ചെയ്യൂ.' : `ഒറ്റത്തവണ പേയ്‌മെന്റ്: ₹${price}`}</p>
                                 </div>
                             </div>
-                            <button id="hero-unlock-btn" type="button" class="book-unlock-button font-['Noto_Sans_Malayalam'] touch-target-44">
-                                ${isFree ? 'വായിക്കാൻ ലോഗിൻ ചെയ്യൂ' : `₹${price} നൽകി പുസ്തകം അൺലോക്ക് ചെയ്യൂ`}
+                            <button id="hero-unlock-btn" type="button" class="book-unlock-button ${isFree ? '' : 'is-paid'} font-['Noto_Sans_Malayalam'] touch-target-44">
+                                ${isFree
+                                    ? 'വായിക്കാൻ ലോഗിൻ ചെയ്യൂ'
+                                    : `<span class="flex items-center justify-center gap-2 text-sm font-black leading-tight text-white"><svg class="w-4 h-4 shrink-0 text-emerald-100" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M12 2.75l7 3.1v5.4c0 4.65-2.98 8.9-7 10.25-4.02-1.35-7-5.6-7-10.25v-5.4l7-3.1z"/><path stroke-linecap="round" stroke-linejoin="round" d="M9.75 11.75V10.5a2.25 2.25 0 114.5 0v1.25m-5.25 0h6v3.75h-6v-3.75z"/></svg><span>₹${price} നൽകി അൺലോക്ക് ചെയ്യൂ</span></span><span class="text-[10px] text-emerald-100/95 font-english font-medium leading-tight">UPI / GPay / PhonePe / കാർഡ് &bull; ഉടൻ അൺലോക്ക്</span>`}
                             </button>
                         </div>
                     ` : ''}
@@ -3981,8 +3983,12 @@
                         </div>
 
                         <div class="flex flex-col sm:flex-row items-center justify-center gap-3 pt-3">
-                            <button id="inline-pay-btn" type="button" class="w-full sm:w-auto min-h-[48px] px-6 py-3.5 rounded-2xl bg-[#b4532c] hover:bg-[#923e1b] text-white font-bold text-xs sm:text-sm font-['Noto_Sans_Malayalam'] transition shadow-md flex items-center justify-center gap-2 cursor-pointer touch-target-44">
-                                <span>₹${price} നൽകി പുസ്തകം അൺലോക്ക് ചെയ്യൂ</span>
+                            <button id="inline-pay-btn" type="button" class="w-full sm:w-auto sm:min-w-[290px] min-h-[56px] px-6 py-3 rounded-2xl bg-gradient-to-r from-emerald-700 via-emerald-800 to-green-900 hover:from-emerald-800 hover:via-emerald-900 hover:to-green-950 text-white border border-emerald-500/30 font-['Noto_Sans_Malayalam'] transition-all shadow-lg shadow-emerald-950/25 dark:shadow-emerald-950/60 active:scale-[0.985] active:brightness-95 flex flex-col items-center justify-center gap-0.5 cursor-pointer touch-target-44">
+                                <span class="flex items-center justify-center gap-2 text-sm sm:text-base font-black leading-tight text-white">
+                                    <svg class="w-4 h-4 shrink-0 text-emerald-100" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M12 2.75l7 3.1v5.4c0 4.65-2.98 8.9-7 10.25-4.02-1.35-7-5.6-7-10.25v-5.4l7-3.1z"/><path stroke-linecap="round" stroke-linejoin="round" d="M9.75 11.75V10.5a2.25 2.25 0 114.5 0v1.25m-5.25 0h6v3.75h-6v-3.75z"/></svg>
+                                    <span>₹${price} നൽകി അൺലോക്ക് ചെയ്യൂ</span>
+                                </span>
+                                <span class="text-[10px] sm:text-[11px] text-emerald-100/95 font-english font-medium tracking-tight leading-tight">UPI / GPay / PhonePe / കാർഡ് &bull; ഉടൻ അൺലോക്ക്</span>
                             </button>
                         </div>
                     </div>

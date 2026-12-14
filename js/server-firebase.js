@@ -374,6 +374,72 @@ export function sanitizeServerString(val, maxLen = 200, fallback = "") {
     return val.trim().slice(0, maxLen);
 }
 
+export function sanitizeBuyerText(val, maxLen = 80, fallback = "") {
+    if (typeof val !== "string") return fallback;
+    const stripped = val
+        .replace(/<[^>]*>/g, " ")
+        .replace(/[<>]/g, "")
+        .replace(/\s+/g, " ")
+        .trim();
+    return stripped ? stripped.slice(0, maxLen) : fallback;
+}
+
+export function normalizeIndianMobile(raw) {
+    let digits = String(raw || "").replace(/\D/g, "");
+    if (digits.length === 12 && digits.startsWith("91")) {
+        digits = digits.slice(2);
+    } else if (digits.length === 11 && digits.startsWith("0")) {
+        digits = digits.slice(1);
+    }
+    const valid = /^[6-9]\d{9}$/.test(digits);
+    return { valid, mobile: digits.slice(0, 15) };
+}
+
+export function validateBuyerDetails(rawBuyer = {}) {
+    const src = rawBuyer && typeof rawBuyer === "object" ? rawBuyer : {};
+    const name = sanitizeBuyerText(src.name || src.buyerName || "", 60);
+    const mobileRes = normalizeIndianMobile(src.mobile || src.buyerMobile || "");
+    const place = sanitizeBuyerText(src.place || src.buyerPlace || "", 80);
+    const district = sanitizeBuyerText(src.district || src.buyerDistrict || "", 50);
+
+    if (!name || name.length < 2) {
+        return {
+            valid: false,
+            code: "INVALID_BUYER_NAME",
+            error: "ദയവായി നിങ്ങളുടെ പേര് നൽകുക (2-60 അക്ഷരങ്ങൾ).",
+            details: { name, mobile: mobileRes.mobile, place, district }
+        };
+    }
+    if (!mobileRes.valid) {
+        return {
+            valid: false,
+            code: "INVALID_BUYER_MOBILE",
+            error: "ദയവായി ശരിയായ 10 അക്ക ഇന്ത്യൻ മൊബൈൽ നമ്പർ നൽകുക (6-9 ൽ തുടങ്ങണം).",
+            details: { name, mobile: mobileRes.mobile, place, district }
+        };
+    }
+    if (!place || place.length < 2) {
+        return {
+            valid: false,
+            code: "INVALID_BUYER_PLACE",
+            error: "ദയവായി നിങ്ങളുടെ സ്ഥലം നൽകുക (2-80 അക്ഷരങ്ങൾ).",
+            details: { name, mobile: mobileRes.mobile, place, district }
+        };
+    }
+
+    return {
+        valid: true,
+        code: "",
+        error: "",
+        details: {
+            name,
+            mobile: mobileRes.mobile,
+            place,
+            district
+        }
+    };
+}
+
 export function buildPurchaseDocId(uid, bookId) {
     const cleanUid = String(uid || "").trim().replace(/[^a-zA-Z0-9_-]/g, "_");
     const cleanBookId = String(bookId || "").trim().replace(/[^a-zA-Z0-9_-]/g, "_");
@@ -875,7 +941,11 @@ export async function upsertPurchaseRecord({
     source = "client_verified",
     verified = true,
     event = "",
-    userIdToken = ""
+    userIdToken = "",
+    buyerName = "",
+    buyerMobile = "",
+    buyerPlace = "",
+    buyerDistrict = ""
 }) {
     const cleanUid = sanitizeServerString(uid, 150);
     const cleanBookId = sanitizeServerString(bookId, 120);
@@ -915,6 +985,12 @@ export async function upsertPurchaseRecord({
         } catch (_) {}
     }
 
+    const cleanBuyerName = sanitizeBuyerText(buyerName, 60);
+    const normalizedMobile = normalizeIndianMobile(buyerMobile);
+    const cleanBuyerMobile = normalizedMobile.valid ? normalizedMobile.mobile : "";
+    const cleanBuyerPlace = sanitizeBuyerText(buyerPlace, 80);
+    const cleanBuyerDistrict = sanitizeBuyerText(buyerDistrict, 50);
+
     const nowIso = new Date().toISOString();
     const fields = {
         bookId: { stringValue: cleanBookId },
@@ -922,6 +998,10 @@ export async function upsertPurchaseRecord({
         userId: { stringValue: cleanUid },
         userEmail: { stringValue: sanitizeServerString(userEmail, 150).toLowerCase() },
         userName: { stringValue: sanitizeServerString(userName, 100, "വായനക്കാരൻ") },
+        buyerName: { stringValue: cleanBuyerName },
+        buyerMobile: { stringValue: cleanBuyerMobile },
+        buyerPlace: { stringValue: cleanBuyerPlace },
+        buyerDistrict: { stringValue: cleanBuyerDistrict },
         amount: { doubleValue: Number(amount) || 0 },
         currency: { stringValue: sanitizeServerString(currency, 10, "INR").toUpperCase() },
         paymentId: { stringValue: cleanPaymentId },
@@ -953,4 +1033,65 @@ export async function upsertPurchaseRecord({
     }
 
     return { alreadyExists: false, purchaseId: purchaseDocId };
+}
+
+export async function persistOrderRecord({
+    orderId,
+    bookId,
+    bookTitle,
+    uid,
+    userEmail = "",
+    userName = "",
+    buyerName = "",
+    buyerMobile = "",
+    buyerPlace = "",
+    buyerDistrict = "",
+    amount = 0,
+    amountPaise = 0,
+    currency = "INR",
+    status = "created",
+    serviceToken = ""
+}) {
+    const cleanOrderId = sanitizeServerString(orderId, 120);
+    const cleanUid = sanitizeServerString(uid, 150);
+    const cleanBookId = sanitizeServerString(bookId, 120);
+    if (!cleanOrderId || !cleanUid || !cleanBookId || !serviceToken) {
+        return { stored: false };
+    }
+
+    const apiKey = getServerFirebaseApiKey();
+    const base = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(FIRESTORE_PROJECT_ID)}/databases/(default)/documents`;
+    const docUrl = `${base}/orders/${encodeURIComponent(cleanOrderId)}?key=${encodeURIComponent(apiKey)}`;
+    const normalizedMobile = normalizeIndianMobile(buyerMobile);
+    const nowIso = new Date().toISOString();
+
+    const fields = {
+        orderId: { stringValue: cleanOrderId },
+        bookId: { stringValue: cleanBookId },
+        bookTitle: { stringValue: sanitizeBuyerText(bookTitle, 150, "Premium Book") },
+        userId: { stringValue: cleanUid },
+        userEmail: { stringValue: sanitizeServerString(userEmail, 150).toLowerCase() },
+        userName: { stringValue: sanitizeBuyerText(userName, 100, "Reader") },
+        buyerName: { stringValue: sanitizeBuyerText(buyerName, 60) },
+        buyerMobile: { stringValue: normalizedMobile.valid ? normalizedMobile.mobile : "" },
+        buyerPlace: { stringValue: sanitizeBuyerText(buyerPlace, 80) },
+        buyerDistrict: { stringValue: sanitizeBuyerText(buyerDistrict, 50) },
+        amount: { doubleValue: Number(amount) || 0 },
+        amountPaise: { integerValue: String(Math.round(Number(amountPaise) || 0)) },
+        currency: { stringValue: sanitizeServerString(currency, 10, "INR").toUpperCase() },
+        status: { stringValue: sanitizeServerString(status, 30, "created") },
+        createdAt: { timestampValue: nowIso },
+        updatedAt: { timestampValue: nowIso }
+    };
+
+    const res = await fetch(docUrl, {
+        method: "PATCH",
+        headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${serviceToken}`
+        },
+        body: JSON.stringify({ fields })
+    });
+
+    return { stored: res.ok, orderId: cleanOrderId };
 }

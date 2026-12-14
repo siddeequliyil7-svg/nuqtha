@@ -157,7 +157,10 @@ async function runTests() {
                 {
                     method: "POST",
                     headers: { authorization: `Bearer ${fakeToken}` },
-                    body: { bookId: "2RfPIDoGeKrEjk14hRBL" }
+                    body: {
+                        bookId: "2RfPIDoGeKrEjk14hRBL",
+                        buyerDetails: { name: "Buyer One", mobile: "9876543210", place: "Malappuram" }
+                    }
                 },
                 res
             );

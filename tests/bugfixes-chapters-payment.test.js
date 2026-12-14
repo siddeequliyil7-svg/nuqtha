@@ -141,7 +141,12 @@ async function runTests() {
                 method: "POST",
                 headers: { authorization: "Bearer valid_firebase_id_token" },
                 // Even if attacker tries to pass price: 1, server ignores client price completely!
-                body: { bookId: "2RfPIDoGeKrEjk14hRBL", price: 1, amount: 1 }
+                body: {
+                    bookId: "2RfPIDoGeKrEjk14hRBL",
+                    price: 1,
+                    amount: 1,
+                    buyerDetails: { name: "Alice Reader", mobile: "9876543210", place: "Calicut" }
+                }
             }, orderRes);
 
             assert.equal(orderRes.statusCode, 200);
