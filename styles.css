@@ -5266,24 +5266,23 @@ html.dark .premium-books-load-more-btn:hover {
     display: inline-flex;
     align-items: center;
     align-self: flex-start;
-    min-height: 22px;
-    line-height: 1.25;
-    padding: 2px 9px;
-    border-radius: 9999px;
-    font-size: 10.5px;
-    font-weight: 800;
-    letter-spacing: 0.05em;
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0.08em;
     text-transform: uppercase;
-    color: var(--terracotta-dark, #923e1b);
-    background: rgba(180, 83, 44, 0.09);
-    border: 1px solid rgba(146, 62, 27, 0.22);
+    color: var(--cat-accent, var(--terracotta-dark, #8c4225));
+    background: transparent;
+    border: none;
+    padding: 0;
+    box-shadow: none;
 }
 
 body.dark-mode .category-badge-pill,
 html.dark .category-badge-pill {
-    color: #fca5a5 !important;
-    background: rgba(248, 113, 113, 0.14);
-    border-color: rgba(248, 113, 113, 0.28);
+    color: var(--cat-accent-dark, #e28761) !important;
+    background: transparent !important;
+    border: none !important;
+    box-shadow: none !important;
 }
 
 .category-pill-link:focus-visible {
