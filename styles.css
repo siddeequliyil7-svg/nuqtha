@@ -5331,7 +5331,7 @@ html.dark .category-tag-bracket {
 
 .footer-install-button,
 .drawer-install-link {
-    display: inline-flex;
+    display: inline-flex !important;
     align-items: center;
     gap: .5rem;
     border: 1px solid rgba(203, 187, 169, .45);
@@ -5341,6 +5341,32 @@ html.dark .category-tag-bracket {
     background: transparent;
     font: inherit;
     cursor: pointer;
+    transition: all 0.2s ease;
+}
+
+.drawer-install-link {
+    display: flex !important;
+    width: 100%;
+    margin-bottom: .6rem;
+    background: rgba(255, 255, 255, 0.03);
+}
+
+.drawer-install-link span {
+    display: flex;
+    flex-direction: column;
+    text-align: left;
+    line-height: 1.25;
+}
+
+.drawer-install-link strong {
+    font-size: 0.85rem;
+    color: #F6EFE3;
+}
+
+.drawer-install-link small {
+    font-size: 0.72rem;
+    color: #cbbba9;
+    opacity: .8;
 }
 
 .footer-install-button svg,
@@ -5357,12 +5383,7 @@ html.dark .category-tag-bracket {
 .drawer-install-link:hover {
     border-color: #e7bc72;
     color: #e7bc72;
-}
-
-.footer-install-button.hidden,
-.drawer-install-link.hidden,
-[data-install].hidden {
-    display: none !important;
+    background: rgba(231, 188, 114, 0.08);
 }
 
 .drawer-install-copy {
