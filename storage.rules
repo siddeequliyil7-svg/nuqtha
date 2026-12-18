@@ -1,0 +1,44 @@
+rules_version = '2';
+service firebase.storage {
+  match /b/{bucket}/o {
+    function isApprovedAdmin() {
+      return request.auth != null
+        && request.auth.token.email_verified == true
+        && request.auth.token.email in [
+          'sayyidsalman314@gmail.com',
+          'aboobakersiddeequliyil@gmail.com',
+          'admin@nuqtha.com',
+          'nuqtha.editor@gmail.com'
+        ];
+    }
+
+    match /articles/{articleId}/{fileName} {
+      allow read: if true;
+      allow write: if isApprovedAdmin()
+        && request.resource.size <= 25 * 1024 * 1024
+        && request.resource.contentType.matches('^(image/.*|application/pdf|application/vnd\\.ms-powerpoint|application/vnd\\.openxmlformats-officedocument\\.presentationml\\.presentation|application/vnd\\.apple\\.keynote)$');
+    }
+
+    match /books/{bookId}/{fileName} {
+      allow read: if true;
+      allow write: if isApprovedAdmin()
+        && request.resource.size <= 25 * 1024 * 1024
+        && request.resource.contentType.matches('^(image/.*|application/pdf|application/vnd\\.ms-powerpoint|application/vnd\\.openxmlformats-officedocument\\.presentationml\\.presentation|application/vnd\\.apple\\.keynote)$');
+    }
+
+    match /authors/{authorId}/{fileName} {
+      allow read: if true;
+      allow write: if isApprovedAdmin()
+        && request.resource.size <= 5 * 1024 * 1024
+        && request.resource.contentType.matches('^image/(jpeg|png|webp|gif)$');
+    }
+
+    match /users/{userId}/{fileName} {
+      allow read: if true;
+      allow write: if request.auth != null
+        && request.auth.uid == userId
+        && request.resource.size <= 5 * 1024 * 1024
+        && request.resource.contentType.matches('^image/(jpeg|png|webp|gif)$');
+    }
+  }
+}
