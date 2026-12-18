@@ -32,6 +32,7 @@ assert.ok(!articleHtml.includes("speechSynthesis"), "article.html must not use a
 assert.ok(articleHtml.includes('id="article-audio-player-container"'), "article.html must contain #article-audio-player-container");
 assert.ok(articleHtml.includes('id="article-html5-audio"'), "article.html must contain HTML5 <audio id=\"article-html5-audio\">");
 assert.ok(articleHtml.includes("renderArticleAudioPlayer"), "article.html must define renderArticleAudioPlayer");
+assert.match(articleHtml, /import\s*\{[^}]*\bsanitizeUrl\b[^}]*\}\s*from\s*["']\/schema-validator\.js["']/, "article.html must import sanitizeUrl from /schema-validator.js");
 
 assert.ok(adminHtml.includes('id="art-audio-input"'), "admin.html must contain #art-audio-input");
 assert.ok(adminHtml.includes('id="art-audio-preview"'), "admin.html must contain #art-audio-preview");

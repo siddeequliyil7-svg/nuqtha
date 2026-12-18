@@ -708,7 +708,7 @@
         import { FALLBACK_ARTICLES, FALLBACK_BOOKS } from "/fallback-data.js";
         import { getCachedAuthUser } from "/js/auth-system.js";
         import { initHeaderAuthUI } from "/js/auth-ui.js";
-        import { appendImageVersionParam, extractImageCandidateStrings, normalizeArticleDoc, parseTimestampMillis, formatDateSafe, slugifyText, slugifyMalayalamRaw, transliterateMalayalam, getStoryUrl, getArticleImageUrl, cleanUrlPart, sanitizeCategory, sanitizeImageUrl } from "/schema-validator.js";
+        import { appendImageVersionParam, extractImageCandidateStrings, normalizeArticleDoc, parseTimestampMillis, formatDateSafe, slugifyText, slugifyMalayalamRaw, transliterateMalayalam, getStoryUrl, getArticleImageUrl, cleanUrlPart, sanitizeCategory, sanitizeImageUrl, sanitizeUrl } from "/schema-validator.js";
         import { getBookChapters, isArticleInBook, filterAndSortChapters, countBookChapters, getRelatedBooks, saveBookPageLightCache, saveBookChapterListCache, readBookChapterListCache, parseFirestoreRestDoc, areSameBookByTitle, hasConflictingExplicitBook } from "/js/book-data.js";
         import { getBookChapterIds } from "/book-data.js";
         import { getAuthorsMap, getAuthorPhoto, slugifyAuthor, safeDecodeParam } from "/js/author-service.js";
