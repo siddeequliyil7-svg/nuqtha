@@ -62,7 +62,7 @@ const listFields = [
     "excerpt", "storedExcerpt", "hasCustomExcerpt", "transcription",
     "visible", "description", "introduction", "intro", "summary", "pages", "color", "tags",
     "chapters", "articleIds", "titleColor", "contentColor",
-    "readTime", "accessType", "leadTitle", "featuredTitle", "apkUrl", "fontSize",
+    "readTime", "accessType", "leadTitle", "featuredTitle", "apkUrl", "audioUrl", "fontSize",
     ...IMAGE_FIELDS
 ];
 

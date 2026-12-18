@@ -721,6 +721,7 @@ export function validateAndSanitizeArticleForSave(raw, options = {}) {
     const isPremium = Boolean(raw.isPremium === true || (typeof raw.category === "string" && raw.category.toLowerCase().includes("premium")));
     const price = !isNaN(raw.price) && Number(raw.price) >= 0 ? Number(raw.price) : 0;
     const apkUrl = sanitizeUrl(raw.apkUrl, "");
+    const audioUrl = sanitizeUrl(raw.audioUrl || raw.audio || "", "");
 
     // Estimate payload size for Firestore 1MB doc ceiling
     const imageLength = options.imageWillBeUploaded && /^data:image\//i.test(imageUrl) ? 0 : imageUrl.length;
@@ -782,6 +783,7 @@ export function validateAndSanitizeArticleForSave(raw, options = {}) {
         isPremium,
         price,
         apkUrl,
+        audioUrl,
         date
     };
 }
@@ -817,6 +819,7 @@ export function normalizeArticleDoc(rawDoc, docId = "") {
             tags: [],
             type: "ARTICLE",
             _hasExplicitChaptersField: false,
+            audioUrl: "",
             date: "",
             createdAt: null,
             updatedAt: null,
@@ -927,6 +930,7 @@ export function normalizeArticleDoc(rawDoc, docId = "") {
     const isPremium = Boolean(rawDoc.isPremium === true || isBookCat || (Array.isArray(rawDoc.tags) && rawDoc.tags.some(t => String(t).toLowerCase().includes("premium"))));
     const price = !isNaN(rawDoc.price) && Number(rawDoc.price) >= 0 ? Number(rawDoc.price) : 0;
     const apkUrl = sanitizeUrl(rawDoc.apkUrl, "");
+    const audioUrl = sanitizeUrl(rawDoc.audioUrl || rawDoc.audio || "", "");
 
     return {
         id,
@@ -977,6 +981,7 @@ export function normalizeArticleDoc(rawDoc, docId = "") {
         isPremium,
         price,
         apkUrl,
+        audioUrl,
         date,
         createdAt,
         updatedAt,

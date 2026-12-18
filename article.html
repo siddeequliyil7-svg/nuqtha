@@ -565,30 +565,22 @@
                     <span id="page-copy-toast" class="text-[11px] font-bold text-emerald-700 dark:text-emerald-300 hidden flex-shrink-0">✓ Copied!</span>
                 </div>
 
-                <!-- Text Size Reading Toolbar & Listen to Article TTS -->
+                <!-- Text Size Reading Toolbar -->
                 <div class="flex items-center gap-2 flex-wrap">
-                    <!-- Listen to Article TTS Player -->
-                    <div id="tts-player-widget" class="hidden sm:inline-flex items-center gap-1.5 bg-[#ebdccb]/40 dark:bg-white/10 px-2.5 py-1 rounded-xl border border-[var(--border)] dark:border-white/15 text-xs select-none flex-shrink-0" title="Listen to Article (TTS). Note: Pronunciation depends on installed device voices.">
-                        <button id="tts-play-btn" type="button" class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#923e1b] text-white font-bold hover:bg-[#7a3316] transition cursor-pointer shadow-xs text-xs" aria-label="Listen to Article">
-                            <svg id="tts-play-icon" class="w-3.5 h-3.5" fill="currentColor" viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>
-                            <span id="tts-play-label">Listen</span>
-                        </button>
-                        <button id="tts-pause-btn" type="button" class="hidden px-2 py-1 rounded-lg bg-white/80 dark:bg-white/10 text-[var(--text)] dark:text-white font-bold hover:bg-black/5 transition cursor-pointer" title="Pause">Pause</button>
-                        <button id="tts-stop-btn" type="button" class="hidden px-2 py-1 rounded-lg bg-white/80 dark:bg-white/10 text-[var(--text)] dark:text-white font-bold hover:bg-black/5 transition cursor-pointer" title="Stop">Stop</button>
-                        <div class="hidden sm:flex items-center gap-1.5 w-20">
-                            <div class="w-full bg-black/10 dark:bg-white/10 rounded-full h-1 overflow-hidden">
-                                <div id="tts-progress-bar" class="bg-[#923e1b] dark:bg-[#fca5a5] h-full w-0 transition-all duration-200"></div>
-                            </div>
-                            <span id="tts-progress-text" class="text-[9px] font-mono text-[#5E5648] dark:text-slate-300">0%</span>
-                        </div>
-                        <select id="tts-voice-select" class="hidden text-[10px] bg-white/80 dark:bg-[#12141d] border border-[var(--border)] dark:border-white/15 rounded-md px-1.5 py-0.5 text-[var(--text)] dark:text-white outline-none cursor-pointer max-w-[100px] truncate" title="Voice Picker"></select>
-                    </div>
-
                     <div class="inline-flex items-center gap-1 bg-[#ebdccb]/40 dark:bg-white/10 p-1 rounded-xl border border-[var(--border)] dark:border-white/15 text-xs select-none flex-shrink-0" title="Text Size">
                         <button type="button" class="font-decrease-btn w-7 h-7 rounded-lg flex items-center justify-center font-bold text-xs bg-white/80 dark:bg-white/10 text-[var(--text)] dark:text-white hover:bg-[#923e1b] hover:text-white border border-[var(--border)]/60 dark:border-white/10 transition-all cursor-pointer shadow-xs active:scale-95" aria-label="Decrease text size" title="Smaller (A-)">A-</button>
                         <button type="button" class="font-increase-btn w-7 h-7 rounded-lg flex items-center justify-center font-bold text-xs bg-white/80 dark:bg-white/10 text-[var(--text)] dark:text-white hover:bg-[#923e1b] hover:text-white border border-[var(--border)]/60 dark:border-white/10 transition-all cursor-pointer shadow-xs active:scale-95" aria-label="Increase text size" title="Larger (A+)">A+</button>
                     </div>
                 </div>
+            </div>
+
+            <!-- Article Audio Player (Shown when audioUrl exists on the article) -->
+            <div id="article-audio-player-container" class="hidden my-3 p-3 sm:p-4 rounded-2xl bg-[#fbf7ee]/90 dark:bg-white/5 border border-[var(--border)] dark:border-white/15 shadow-xs">
+                <div class="flex items-center gap-2 mb-2 text-xs font-bold text-[#923e1b] dark:text-[#fca5a5] font-english uppercase tracking-wider">
+                    <svg class="w-4 h-4 shrink-0" fill="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v10.55c-.59-.34-1.27-.55-2-.55-2.21 0-4 1.79-4 4s1.79 4 4 4 4-1.79 4-4V7h4V3h-6z"/></svg>
+                    <span>Listen to Article</span>
+                </div>
+                <audio id="article-html5-audio" controls preload="metadata" class="w-full h-10"></audio>
             </div>
 
             <!-- Full Article Body -->
@@ -2084,7 +2076,7 @@
                     "visible", "description", "introduction", "pages", "color",
                     "articleIds", "updatedAt", "chapterIndex", "bookType",
                     "intro", "summary", "leadTitle", "featuredTitle", "authorPhoto",
-                    "accessType", "apkUrl", "fontSize",
+                    "accessType", "apkUrl", "audioUrl", "fontSize",
                     "imageUrl", "coverUrl", "coverImage", "cover", "coverPhoto", "featuredImage",
                     "image", "photo", "banner", "media", "thumbnail", "thumbnailUrl", "thumbUrl",
                     "thumb", "ogImage", "imageBase64", "coverBase64", "base64"
@@ -3021,6 +3013,7 @@
                                     currentDoc._hasAnyImageField = true;
                                 }
                                 if (fullDoc.transcription && !currentDoc.transcription) currentDoc.transcription = fullDoc.transcription;
+                                if (fullDoc.audioUrl && !currentDoc.audioUrl) currentDoc.audioUrl = fullDoc.audioUrl;
                             }
                         } catch (_) {}
                     }
@@ -3776,6 +3769,8 @@
                 }
             }
 
+            renderArticleAudioPlayer(article);
+
             const articleImageEl = document.getElementById('art-image');
             const articleImageWrapper = document.getElementById('art-image-wrapper');
             if (articleImageEl) {
@@ -3972,6 +3967,10 @@
                             if (imageWrapper) scanImages(imageWrapper);
                         }
                         if (fullDoc.transcription && !article.transcription) article.transcription = fullDoc.transcription;
+                        if (fullDoc.audioUrl && !article.audioUrl) {
+                            article.audioUrl = fullDoc.audioUrl;
+                            renderArticleAudioPlayer(article);
+                        }
                     }
                 } catch (_) {}
             }
@@ -4806,234 +4805,43 @@
             }
         };
 
-        function setupTTSPlayer() {
-            const widget = document.getElementById("tts-player-widget");
-            const playBtn = document.getElementById("tts-play-btn");
-            const pauseBtn = document.getElementById("tts-pause-btn");
-            const stopBtn = document.getElementById("tts-stop-btn");
-            const playLabel = document.getElementById("tts-play-label");
-            const playIcon = document.getElementById("tts-play-icon");
-            const progressBar = document.getElementById("tts-progress-bar");
-            const progressText = document.getElementById("tts-progress-text");
-            const voiceSelect = document.getElementById("tts-voice-select");
-
-            if (!window.speechSynthesis) {
-                if (widget) widget.classList.add("hidden");
-                return;
+        function stopArticleAudioPlayer() {
+            const audioEl = document.getElementById("article-html5-audio");
+            if (audioEl) {
+                try {
+                    audioEl.pause();
+                    audioEl.currentTime = 0;
+                } catch (_) {}
             }
-
-            if (widget) {
-                widget.classList.remove("hidden");
-                widget.classList.add("inline-flex");
-            }
-
-            let ttsUtterance = null;
-            let ttsChunks = [];
-            let ttsCurrentIndex = 0;
-            let ttsState = "stopped"; // "stopped", "playing", "paused"
-            let availableVoices = [];
-
-            function loadVoices() {
-                if (!window.speechSynthesis) return;
-                availableVoices = window.speechSynthesis.getVoices() || [];
-                if (voiceSelect) {
-                    voiceSelect.innerHTML = '<option value="">Device Voice</option>';
-                    const mlVoices = availableVoices.filter(v => /ml|malayalam|ml-IN/i.test(v.lang || v.name));
-                    const otherVoices = availableVoices.filter(v => !/ml|malayalam|ml-IN/i.test(v.lang || v.name));
-                    [...mlVoices, ...otherVoices].forEach(v => {
-                        const opt = document.createElement("option");
-                        opt.value = v.name;
-                        opt.textContent = `${v.name} (${v.lang})`;
-                        voiceSelect.appendChild(opt);
-                    });
-                    if (availableVoices.length > 1) {
-                        voiceSelect.classList.remove("hidden");
-                    }
-                }
-            }
-
-            loadVoices();
-            if (typeof window.speechSynthesis.onvoiceschanged !== "undefined") {
-                window.speechSynthesis.onvoiceschanged = loadVoices;
-            }
-
-            function extractCleanText() {
-                const titleEl = document.getElementById("art-title");
-                const excerptEl = document.getElementById("art-excerpt");
-                const contentEl = document.getElementById("art-content");
-                let parts = [];
-                if (titleEl && titleEl.textContent) parts.push(titleEl.textContent.trim());
-                if (excerptEl && excerptEl.textContent) parts.push(excerptEl.textContent.trim());
-                if (contentEl) {
-                    const clone = contentEl.cloneNode(true);
-                    clone.querySelectorAll("script, style, nav, aside").forEach(el => el.remove());
-                    const body = clone.textContent || clone.innerText || "";
-                    if (body.trim()) parts.push(body.trim());
-                }
-                return parts.join(". ");
-            }
-
-            function chunkTextIntoSentences(text, maxLen = 220) {
-                if (!text) return [];
-                const sentences = text.match(/[^.!?\n]+[.!?\n]+/g) || [text];
-                const chunks = [];
-                let current = "";
-                for (const s of sentences) {
-                    if ((current + s).length <= maxLen) {
-                        current += (current ? " " : "") + s.trim();
-                    } else {
-                        if (current) chunks.push(current);
-                        if (s.length > maxLen) {
-                            let words = s.split(/\s+/);
-                            let sub = "";
-                            for (const w of words) {
-                                if ((sub + " " + w).length <= maxLen) {
-                                    sub += (sub ? " " : "") + w;
-                                } else {
-                                    if (sub) chunks.push(sub);
-                                    sub = w;
-                                }
-                            }
-                            if (sub) current = sub;
-                            else current = "";
-                        } else {
-                            current = s.trim();
-                        }
-                    }
-                }
-                if (current) chunks.push(current);
-                return chunks.length > 0 ? chunks : [text];
-            }
-
-            function updateUI() {
-                if (!playBtn || !pauseBtn || !stopBtn) return;
-                if (ttsState === "playing") {
-                    if (playLabel) playLabel.textContent = "Pause";
-                    if (playIcon) playIcon.innerHTML = '<path d="M6 19h4V5H6v14zm8-14v14h4V5h-4z"/>';
-                    pauseBtn.classList.remove("hidden");
-                    stopBtn.classList.remove("hidden");
-                } else if (ttsState === "paused") {
-                    if (playLabel) playLabel.textContent = "Resume";
-                    if (playIcon) playIcon.innerHTML = '<path d="M8 5v14l11-7z"/>';
-                    pauseBtn.classList.add("hidden");
-                    stopBtn.classList.remove("hidden");
-                } else {
-                    if (playLabel) playLabel.textContent = "Listen";
-                    if (playIcon) playIcon.innerHTML = '<path d="M8 5v14l11-7z"/>';
-                    pauseBtn.classList.add("hidden");
-                    stopBtn.classList.add("hidden");
-                    if (progressBar) progressBar.style.width = "0%";
-                    if (progressText) progressText.textContent = "0%";
-                    return;
-                }
-                const total = ttsChunks.length || 1;
-                const cur = Math.min(ttsCurrentIndex, total);
-                const pct = Math.round((cur / total) * 100);
-                if (progressBar) progressBar.style.width = `${pct}%`;
-                if (progressText) progressText.textContent = `${pct}%`;
-            }
-
-            function speakChunk(idx) {
-                if (!window.speechSynthesis || idx >= ttsChunks.length) {
-                    stopTTS();
-                    return;
-                }
-                ttsCurrentIndex = idx;
-                updateUI();
-
-                const textChunk = ttsChunks[idx];
-                const utterance = new SpeechSynthesisUtterance(textChunk);
-
-                const hasMalayalam = /[\u0D00-\u0D7F]/.test(textChunk);
-                const selVoice = voiceSelect ? voiceSelect.value : "";
-
-                if (selVoice) {
-                    const match = availableVoices.find(v => v.name === selVoice);
-                    if (match) utterance.voice = match;
-                } else if (hasMalayalam) {
-                    const mlVoice = availableVoices.find(v => /ml|malayalam|ml-IN/i.test(v.lang || v.name));
-                    if (mlVoice) utterance.voice = mlVoice;
-                } else {
-                    const enVoice = availableVoices.find(v => /^en/i.test(v.lang || v.name));
-                    if (enVoice) utterance.voice = enVoice;
-                }
-
-                utterance.rate = 1.0;
-                utterance.pitch = 1.0;
-
-                utterance.onend = () => {
-                    if (ttsState === "playing") {
-                        speakChunk(idx + 1);
-                    }
-                };
-
-                utterance.onerror = () => {
-                    speakChunk(idx + 1);
-                };
-
-                ttsUtterance = utterance;
-                window.speechSynthesis.speak(utterance);
-            }
-
-            function startTTS() {
-                if (!window.speechSynthesis) return;
-                window.speechSynthesis.cancel();
-                const text = extractCleanText();
-                if (!text) return;
-                ttsChunks = chunkTextIntoSentences(text, 220);
-                ttsCurrentIndex = 0;
-                ttsState = "playing";
-                speakChunk(0);
-            }
-
-            function pauseTTS() {
-                if (!window.speechSynthesis) return;
-                if (window.speechSynthesis.speaking) {
-                    window.speechSynthesis.pause();
-                    ttsState = "paused";
-                    updateUI();
-                }
-            }
-
-            function resumeTTS() {
-                if (!window.speechSynthesis) return;
-                if (window.speechSynthesis.paused) {
-                    window.speechSynthesis.resume();
-                    ttsState = "playing";
-                    updateUI();
-                } else if (ttsState === "paused") {
-                    ttsState = "playing";
-                    speakChunk(ttsCurrentIndex);
-                }
-            }
-
-            function stopTTS() {
-                if (window.speechSynthesis) {
-                    window.speechSynthesis.cancel();
-                }
-                ttsState = "stopped";
-                ttsCurrentIndex = 0;
-                updateUI();
-            }
-
-            if (playBtn) {
-                playBtn.onclick = () => {
-                    if (ttsState === "stopped") startTTS();
-                    else if (ttsState === "playing") pauseTTS();
-                    else if (ttsState === "paused") resumeTTS();
-                };
-            }
-            if (pauseBtn) pauseBtn.onclick = pauseTTS;
-            if (stopBtn) stopBtn.onclick = stopTTS;
-
-            window.addEventListener("beforeunload", stopTTS);
-            window.addEventListener("popstate", stopTTS);
         }
+
+        function renderArticleAudioPlayer(article) {
+            const container = document.getElementById("article-audio-player-container");
+            const audioEl = document.getElementById("article-html5-audio");
+            if (!container || !audioEl) return;
+
+            const safeAudioUrl = sanitizeUrl(article?.audioUrl || article?.audio || "", "");
+            if (safeAudioUrl) {
+                if (audioEl.getAttribute("src") !== safeAudioUrl) {
+                    audioEl.pause();
+                    audioEl.src = safeAudioUrl;
+                    audioEl.load();
+                }
+                container.classList.remove("hidden");
+            } else {
+                audioEl.pause();
+                audioEl.removeAttribute("src");
+                audioEl.load();
+                container.classList.add("hidden");
+            }
+        }
+
+        window.addEventListener("beforeunload", stopArticleAudioPlayer);
+        window.addEventListener("popstate", stopArticleAudioPlayer);
 
         setupTheme();
         initHeaderAuthUI();
         setupFontSizeControls();
-        setupTTSPlayer();
         loadArticle();
 
         window.addEventListener("nuqtha:session-conflict", () => {

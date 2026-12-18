@@ -361,6 +361,23 @@
                         </div>
                     </div>
 
+                    <!-- 3. Direct Audio File Upload (MP3 / Audio) -->
+                    <div class="rounded-2xl border border-[#ebdccb] bg-[#fbf7ee]/50 p-4 space-y-3">
+                        <div class="flex flex-wrap items-center justify-between gap-2">
+                            <label for="art-audio-input" class="block text-xs font-bold uppercase tracking-wider text-[#4a3c33] font-english">ലേഖനത്തിന്റെ ഓഡിയോ (Article Audio MP3 / Audio)</label>
+                            <span id="art-audio-status" class="text-[11px] font-medium text-[#8c7a6b] font-english">No audio uploaded</span>
+                        </div>
+                        <div class="flex flex-wrap items-center gap-2.5">
+                            <label for="art-audio-input" class="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-white hover:bg-[#923e1b] text-[#4a3c33] hover:text-white border border-[#ebdccb] text-xs font-bold cursor-pointer transition shadow-2xs">
+                                <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 19V6l12-3v13M9 19c0 1.105-1.343 2-3 2s-3-.895-3-2 1.343-2 3-2 3 .895 3 2zm12-3c0 1.105-1.343 2-3 2s-3-.895-3-2 1.343-2 3-2 3 .895 3 2z"/></svg>
+                                <span>Choose Audio File (MP3 / Audio)</span>
+                            </label>
+                            <input id="art-audio-input" type="file" accept="audio/*,.mp3,.wav,.m4a,.aac,.ogg,.webm" class="sr-only" title="Upload MP3 or Audio file">
+                            <button type="button" id="remove-art-audio-btn" class="hidden px-3 py-2 rounded-xl bg-rose-50 hover:bg-rose-600 text-rose-700 hover:text-white border border-rose-200 text-xs font-bold transition cursor-pointer">✕ Remove Audio</button>
+                        </div>
+                        <audio id="art-audio-preview" controls preload="metadata" class="hidden w-full h-10"></audio>
+                    </div>
+
                     <!-- Excerpt -->
                     <div>
                         <div class="flex items-center justify-between mb-2">

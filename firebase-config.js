@@ -101,13 +101,19 @@ export const storage = getStorage(app);
 const MAX_STORAGE_UPLOAD_TIMEOUT_MS = 25000;
 
 function inferStorageExtension(contentType = "", path = "") {
-  if (/\.(?:jpe?g|png|webp|gif|avif|pdf|pptx?|key)$/i.test(path)) return "";
+  if (/\.(?:jpe?g|png|webp|gif|avif|pdf|pptx?|key|mp3|wav|m4a|aac|ogg|webm)$/i.test(path)) return "";
   const lower = String(contentType || "").toLowerCase();
   if (lower === "image/jpeg" || lower === "image/jpg") return ".jpg";
   if (lower === "image/png") return ".png";
   if (lower === "image/webp") return ".webp";
   if (lower === "image/gif") return ".gif";
   if (lower === "image/avif") return ".avif";
+  if (lower === "audio/mpeg" || lower === "audio/mp3") return ".mp3";
+  if (lower === "audio/wav" || lower === "audio/x-wav" || lower === "audio/wave") return ".wav";
+  if (lower === "audio/mp4" || lower === "audio/x-m4a" || lower === "audio/m4a") return ".m4a";
+  if (lower === "audio/aac") return ".aac";
+  if (lower === "audio/ogg") return ".ogg";
+  if (lower === "audio/webm") return ".webm";
   return "";
 }
 
@@ -145,8 +151,9 @@ function uploadBlobToStorage(blob, path, options = {}) {
       callback(value);
     };
     const requestedTimeout = Number(options.timeoutMs);
+    const maxAllowedTimeout = requestedTimeout > MAX_STORAGE_UPLOAD_TIMEOUT_MS ? 120000 : MAX_STORAGE_UPLOAD_TIMEOUT_MS;
     const timeoutMs = Number.isFinite(requestedTimeout) && requestedTimeout > 0
-      ? Math.min(requestedTimeout, MAX_STORAGE_UPLOAD_TIMEOUT_MS)
+      ? Math.min(requestedTimeout, maxAllowedTimeout)
       : MAX_STORAGE_UPLOAD_TIMEOUT_MS;
 
     timeoutId = setTimeout(() => {

@@ -17,7 +17,7 @@ const CHAPTER_LIST_FIELDS = [
     "bookId", "parentBookId", "bookName", "bookTitle", "playlistName", "bookSlug", "book", "type",
     "category", "status", "visible", "imageUrl", "coverUrl", "coverImage", "cover", "coverPhoto",
     "featuredImage", "image", "photo", "banner", "media", "thumbnail", "thumbnailUrl", "thumbUrl",
-    "thumb", "ogImage", "imageBase64", "coverBase64", "base64", "excerpt", "transcription"
+    "thumb", "ogImage", "imageBase64", "coverBase64", "base64", "excerpt", "transcription", "audioUrl"
 ];
 const prefetchedBookPages = new Set();
 
