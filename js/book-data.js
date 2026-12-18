@@ -444,11 +444,29 @@ export function filterAndSortChapters(bookDoc, allArticles, options = {}) {
                 }
                 if (!isEligibleChapterRecord(found, bookDoc, { includeDrafts })) return null;
             } else {
-                if (!ch || typeof ch !== "object" || !String(ch.title || "").trim()) return null;
+                if (!chapterId) return null;
                 if (!isFallbackBook && isSyntheticFallbackStubChapterId(chapterId)) {
                     return null;
                 }
-                if (!isEligibleChapterRecord(ch, bookDoc, { includeDrafts })) return null;
+                seen.add(chapterId);
+                const embeddedOrder = typeof ch === "object" && ch.order !== undefined && ch.order !== null && !isNaN(ch.order)
+                    ? Number(ch.order)
+                    : idx + 1;
+                const canonicalBookSlug = bookDoc.slug || bookDoc.bookSlug || (typeof ch === "object" ? ch.bookSlug : "") || "";
+                const canonicalBookName = bookDoc.bookName || bookDoc.title || (typeof ch === "object" ? ch.bookName : "") || "";
+                return {
+                    ...(typeof ch === "object" ? ch : {}),
+                    id: chapterId,
+                    title: (typeof ch === "object" && ch.title) ? ch.title : `Chapter ${idx + 1}`,
+                    bookId: (typeof ch === "object" ? ch.bookId : "") || bookDoc.id || "",
+                    parentBookId: (typeof ch === "object" ? ch.parentBookId : "") || bookDoc.id || "",
+                    ...(canonicalBookSlug ? { bookSlug: canonicalBookSlug } : {}),
+                    ...(canonicalBookName ? { bookName: canonicalBookName } : {}),
+                    order: embeddedOrder,
+                    status: (typeof ch === "object" && ch.status) || bookDoc.status || "published",
+                    type: "CHAPTER",
+                    isChapter: true
+                };
             }
             seen.add(chapterId);
             const embeddedOrder = typeof ch === "object" && ch.order !== undefined && ch.order !== null && !isNaN(ch.order)
@@ -968,9 +986,26 @@ async function runGetBookChapters(bookId, options = {}) {
                     if (!isFallbackBook && isSyntheticFallbackStubChapterId(chId) && found._isFallback === true) return;
                     if (!isEligibleChapterRecord(found, bookDoc, { includeDrafts })) return;
                 } else {
-                    if (!ch || typeof ch !== "object" || !String(ch.title || "").trim()) return;
+                    if (!chId) return;
                     if (!isFallbackBook && isSyntheticFallbackStubChapterId(chId)) return;
-                    if (!isEligibleChapterRecord(ch, bookDoc, { includeDrafts })) return;
+                    if (seenIds.has(chId)) return;
+                    seenIds.add(chId);
+                    const canonicalBookSlug = bookDoc.slug || bookDoc.bookSlug || "";
+                    const canonicalBookName = bookDoc.bookName || bookDoc.title || "";
+                    chapters.push({
+                        ...(typeof ch === "object" ? ch : {}),
+                        id: chId,
+                        title: (typeof ch === "object" && ch.title) ? ch.title : `Chapter ${idx + 1}`,
+                        bookId: (typeof ch === "object" ? ch.bookId : "") || bookDoc.id || "",
+                        parentBookId: (typeof ch === "object" ? ch.parentBookId : "") || bookDoc.id || "",
+                        ...(canonicalBookSlug ? { bookSlug: canonicalBookSlug } : {}),
+                        ...(canonicalBookName ? { bookName: canonicalBookName } : {}),
+                        order: typeof ch === "object" && ch.order !== undefined && ch.order !== null && !isNaN(ch.order) ? Number(ch.order) : (idx + 1),
+                        status: (typeof ch === "object" && ch.status) || bookDoc.status || "published",
+                        type: "CHAPTER",
+                        isChapter: true
+                    });
+                    return;
                 }
                 const canonicalBookSlug = bookDoc.slug || bookDoc.bookSlug || "";
                 const canonicalBookName = bookDoc.bookName || bookDoc.title || "";
