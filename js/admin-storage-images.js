@@ -11,6 +11,16 @@ export const VERCEL_BLOB_MAX_IMAGE_BYTES = 4 * 1024 * 1024;
 export const VERCEL_BLOB_SAFE_JPEG_BYTES = 3500 * 1024;
 export const VERCEL_BLOB_ALLOWED_IMAGE_TYPES = ["image/jpeg", "image/png", "image/webp", "image/gif"];
 export const VERCEL_BLOB_UPLOAD_ENDPOINT = "/api/upload-image";
+export const VERCEL_BLOB_MAX_AUDIO_BYTES = 25 * 1024 * 1024;
+export const VERCEL_BLOB_ALLOWED_AUDIO_TYPES = [
+    "audio/mpeg",
+    "audio/wav",
+    "audio/mp4",
+    "audio/aac",
+    "audio/ogg",
+    "audio/webm"
+];
+export const VERCEL_BLOB_AUDIO_UPLOAD_ENDPOINT = "/api/upload-audio";
 export const STORAGE_CACHE_CONTROL = "public, max-age=31536000, immutable";
 
 export const LEGACY_IMAGE_CLEAR_FIELDS = {
@@ -32,6 +42,9 @@ export function normalizeUploadedMimeType(mime = "") {
     const base = String(mime || "").split(";")[0].trim().toLowerCase();
     if (!base) return "";
     if (base === "image/jpg" || base === "image/pjpeg") return "image/jpeg";
+    if (base === "audio/mp3") return "audio/mpeg";
+    if (base === "audio/x-wav" || base === "audio/wave") return "audio/wav";
+    if (base === "audio/x-m4a" || base === "audio/m4a") return "audio/mp4";
     return base;
 }
 
@@ -326,6 +339,244 @@ export async function uploadImageViaServerApi({
         throw error;
     } finally {
         if (timer) clearTimeout(timer);
+    }
+}
+
+function putBlobWithXhr({ uploadUrl, file, headers, timeoutMs, onProgress }) {
+    return new Promise((resolve, reject) => {
+        const xhr = new XMLHttpRequest();
+        xhr.open("PUT", uploadUrl, true);
+        if (Number.isFinite(timeoutMs) && timeoutMs > 0) {
+            xhr.timeout = timeoutMs;
+        }
+        Object.entries(headers || {}).forEach(([key, val]) => {
+            if (val !== undefined && val !== null && val !== "") {
+                xhr.setRequestHeader(key, String(val));
+            }
+        });
+
+        xhr.upload.onprogress = (event) => {
+            if (event.lengthComputable && event.total > 0 && typeof onProgress === "function") {
+                const percent = Math.min(99, Math.max(5, Math.round((event.loaded / event.total) * 100)));
+                onProgress({ percent, message: `Uploading audio (${percent}%)...` });
+            }
+        };
+
+        xhr.onload = () => {
+            const rawText = xhr.responseText || "";
+            let parsed = null;
+            try {
+                parsed = rawText ? JSON.parse(rawText) : null;
+            } catch (_) {
+                parsed = null;
+            }
+            if (xhr.status >= 200 && xhr.status < 300) {
+                resolve({ ok: true, status: xhr.status, parsed, rawText });
+                return;
+            }
+            reject(createBlobUploadError(
+                parsed?.error?.message || parsed?.error || parsed?.message || `Audio upload failed (HTTP ${xhr.status}).`,
+                mapHttpStatusToUploadCode(xhr.status),
+                xhr.status,
+                rawText || null
+            ));
+        };
+
+        xhr.onerror = () => {
+            reject(createBlobUploadError("Network error while uploading audio to Vercel Blob.", "blob/network-error", 0));
+        };
+
+        xhr.ontimeout = () => {
+            reject(createBlobUploadError(
+                `Audio upload timed out after ${Math.round(timeoutMs / 1000)} seconds.`,
+                "blob/upload-timeout",
+                408
+            ));
+        };
+
+        xhr.send(file);
+    });
+}
+
+export async function uploadAudioViaVercelBlob({
+    file,
+    path,
+    idToken,
+    endpoint = VERCEL_BLOB_AUDIO_UPLOAD_ENDPOINT,
+    timeoutMs = 90000,
+    maxBytes = VERCEL_BLOB_MAX_AUDIO_BYTES,
+    allowedTypes = VERCEL_BLOB_ALLOWED_AUDIO_TYPES,
+    contentType = "",
+    onProgress,
+    fetchFn = fetch
+} = {}) {
+    const cleanToken = String(idToken || "").trim();
+    if (!cleanToken) {
+        throw createBlobUploadError(
+            "Please sign in as an approved admin before uploading audio.",
+            "admin/not-authenticated",
+            401
+        );
+    }
+
+    const cleanPath = String(path || "").trim().replace(/^\/+|\/+$/g, "");
+    if (!cleanPath || cleanPath.includes("..")) {
+        throw createBlobUploadError("A valid upload path is required.", "blob/invalid-path", 400);
+    }
+
+    if (!file || typeof file.size !== "number" || file.size <= 0) {
+        throw createBlobUploadError("Choose a valid non-empty audio file before uploading.", "blob/invalid-file", 400);
+    }
+
+    const effectiveMaxBytes = Number.isFinite(Number(maxBytes)) && Number(maxBytes) > 0
+        ? Math.min(Number(maxBytes), VERCEL_BLOB_MAX_AUDIO_BYTES)
+        : VERCEL_BLOB_MAX_AUDIO_BYTES;
+    if (file.size > effectiveMaxBytes) {
+        throw createBlobUploadError(
+            "Audio file exceeds the 25 MB upload limit.",
+            "blob/audio-payload-too-large",
+            413
+        );
+    }
+
+    const mime = normalizeUploadedMimeType(contentType || file.type || "audio/mpeg") || "audio/mpeg";
+    const allowedSet = new Set(
+        (Array.isArray(allowedTypes) && allowedTypes.length > 0 ? allowedTypes : VERCEL_BLOB_ALLOWED_AUDIO_TYPES)
+            .map(normalizeUploadedMimeType)
+            .filter(Boolean)
+    );
+    if (!allowedSet.has(mime)) {
+        throw createBlobUploadError(
+            `Unsupported audio type: ${mime || "unknown"}. Allowed types: MP3, WAV, M4A, AAC, OGG, WebM.`,
+            "blob/unsupported-type",
+            415
+        );
+    }
+
+    if (typeof onProgress === "function") {
+        onProgress({ percent: 5, message: "Preparing audio upload..." });
+    }
+
+    const tokenRes = await fetchFn(endpoint, {
+        method: "POST",
+        headers: {
+            Authorization: `Bearer ${cleanToken}`,
+            "Content-Type": "application/json"
+        },
+        body: JSON.stringify({
+            action: "token",
+            path: cleanPath,
+            contentType: mime,
+            size: file.size
+        })
+    });
+
+    const tokenRawText = await tokenRes.text();
+    let tokenPayload = null;
+    try {
+        tokenPayload = tokenRawText ? JSON.parse(tokenRawText) : null;
+    } catch (_) {
+        tokenPayload = null;
+    }
+    if (!tokenRes.ok) {
+        const msg = tokenPayload?.error || tokenPayload?.message || `Audio upload token failed (HTTP ${tokenRes.status}).`;
+        throw createBlobUploadError(msg, mapHttpStatusToUploadCode(tokenRes.status), tokenRes.status, tokenRawText || null);
+    }
+
+    const clientToken = String(tokenPayload?.clientToken || "").trim();
+    const uploadUrl = String(tokenPayload?.uploadUrl || "").trim();
+    const storeId = String(tokenPayload?.storeId || clientToken.split("_")[3] || "").trim();
+    const apiVersion = String(tokenPayload?.apiVersion || "13").trim();
+    if (!clientToken || !uploadUrl || !storeId) {
+        throw createBlobUploadError("Audio upload token response was incomplete.", "blob/invalid-response", 502, tokenRawText || null);
+    }
+
+    const requestedTimeout = Number(timeoutMs);
+    const effectiveTimeout = Number.isFinite(requestedTimeout) && requestedTimeout > 0 ? requestedTimeout : 90000;
+    const putHeaders = {
+        Authorization: `Bearer ${clientToken}`,
+        "x-api-version": apiVersion,
+        "x-vercel-blob-store-id": storeId,
+        "x-vercel-blob-access": "public",
+        "x-content-type": mime,
+        "x-api-blob-request-id": `${storeId}:${Date.now()}:${Math.random().toString(16).slice(2)}`,
+        "x-api-blob-request-attempt": "0"
+    };
+
+    try {
+        let parsedResult = null;
+        if (typeof XMLHttpRequest !== "undefined" && fetchFn === fetch) {
+            const xhrResult = await putBlobWithXhr({
+                uploadUrl,
+                file,
+                headers: putHeaders,
+                timeoutMs: effectiveTimeout,
+                onProgress
+            });
+            parsedResult = xhrResult.parsed;
+        } else {
+            const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
+            const timer = controller ? setTimeout(() => controller.abort(), effectiveTimeout) : null;
+            try {
+                const putRes = await fetchFn(uploadUrl, {
+                    method: "PUT",
+                    headers: putHeaders,
+                    body: file,
+                    signal: controller ? controller.signal : undefined
+                });
+                const putRaw = await putRes.text();
+                try {
+                    parsedResult = putRaw ? JSON.parse(putRaw) : null;
+                } catch (_) {
+                    parsedResult = null;
+                }
+                if (!putRes.ok) {
+                    throw createBlobUploadError(
+                        parsedResult?.error?.message || parsedResult?.error || `Audio upload failed (HTTP ${putRes.status}).`,
+                        mapHttpStatusToUploadCode(putRes.status),
+                        putRes.status,
+                        putRaw || null
+                    );
+                }
+            } finally {
+                if (timer) clearTimeout(timer);
+            }
+        }
+
+        const publicUrl = String(parsedResult?.url || "").trim();
+        if (!/^https:\/\//i.test(publicUrl)) {
+            throw createBlobUploadError("Vercel Blob did not return a valid public HTTPS audio URL.", "blob/invalid-response", 502);
+        }
+        if (typeof onProgress === "function") {
+            onProgress({ percent: 100, message: "Upload complete." });
+        }
+        return publicUrl;
+    } catch (directError) {
+        if (file.size <= 4 * 1024 * 1024 && directError?.code === "blob/network-error") {
+            const proxyUrl = `${endpoint}?path=${encodeURIComponent(cleanPath)}&contentType=${encodeURIComponent(mime)}`;
+            const proxyRes = await fetchFn(proxyUrl, {
+                method: "POST",
+                headers: {
+                    Authorization: `Bearer ${cleanToken}`,
+                    "Content-Type": mime
+                },
+                body: file
+            });
+            const proxyRaw = await proxyRes.text();
+            let proxyParsed = null;
+            try {
+                proxyParsed = proxyRaw ? JSON.parse(proxyRaw) : null;
+            } catch (_) {
+                proxyParsed = null;
+            }
+            if (proxyRes.ok && /^https:\/\//i.test(String(proxyParsed?.url || ""))) {
+                if (typeof onProgress === "function") {
+                    onProgress({ percent: 100, message: "Upload complete." });
+                }
+                return String(proxyParsed.url).trim();
+            }
+        }
+        throw directError;
     }
 }
 

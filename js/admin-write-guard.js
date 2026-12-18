@@ -11,6 +11,7 @@ import {
     VERCEL_BLOB_MAX_IMAGE_BYTES,
     dataUrlToBlob,
     normalizeUploadedMimeType,
+    uploadAudioViaVercelBlob,
     uploadImageViaServerApi
 } from "./admin-storage-images.js";
 
@@ -18,6 +19,21 @@ async function requireFirebaseAdminAuth() {
     const user = await assertApprovedAdmin();
     const idToken = await user.getIdToken();
     return { user, idToken };
+}
+
+function isAudioUploadRequest(file, options = {}) {
+    const mime = normalizeUploadedMimeType(options.contentType || file?.type || "");
+    if (mime && mime.startsWith("audio/")) {
+        return true;
+    }
+    if (
+        Array.isArray(options.allowedTypes) &&
+        options.allowedTypes.length > 0 &&
+        options.allowedTypes.every(type => normalizeUploadedMimeType(type).startsWith("audio/"))
+    ) {
+        return true;
+    }
+    return false;
 }
 
 function isNonImageUploadRequest(file, options = {}) {
@@ -75,17 +91,20 @@ export function getAdminWriteErrorMessage(error, action) {
     if (error?.code === "admin/permission-denied") {
         return `${action} was blocked. Sign in with an approved, verified admin email.`;
     }
+    if (error?.code === "blob/audio-payload-too-large") {
+        return `${action} failed: Audio file exceeds the 25 MB upload limit. Please choose a smaller audio file.`;
+    }
     if (error?.code === "blob/payload-too-large") {
         return `${action} failed: Image exceeds the 4 MB serverless limit. Please choose a smaller image.`;
     }
     if (error?.code === "blob/unsupported-type") {
-        return `${action} failed: ${message || "Only JPEG, PNG, WebP, and GIF images are allowed."}`;
+        return `${action} failed: ${message || "Unsupported file type."}`;
     }
     if (error?.code === "blob/not-configured") {
         return `${action} failed: Server Blob storage is not configured (missing BLOB_READ_WRITE_TOKEN).`;
     }
     if (error?.code === "blob/upload-timeout") {
-        return `${action} failed: Image upload timed out. Please check your connection and try again.`;
+        return `${action} failed: Upload timed out. Please check your connection and try again.`;
     }
     if (error?.code === "permission-denied" || /missing or insufficient permissions/i.test(message)) {
         return `${action} was denied by Firebase security rules (${error?.code || "permission-denied"}): ${message}`;
@@ -142,6 +161,14 @@ export function uploadImageDataUrl(image, path, options = {}) {
 
 export function uploadFile(file, path, options = {}) {
     return runAdminWrite(async ({ idToken }, fileInput, uploadPath, uploadOptions = {}) => {
+        if (isAudioUploadRequest(fileInput, uploadOptions)) {
+            return uploadAudioViaVercelBlob({
+                file: fileInput,
+                path: uploadPath,
+                idToken,
+                ...uploadOptions
+            });
+        }
         if (isNonImageUploadRequest(fileInput, uploadOptions)) {
             return firebaseUploadFile(fileInput, uploadPath, uploadOptions);
         }
