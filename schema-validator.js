@@ -617,6 +617,26 @@ export function formatDateSafe(ts, fallback = "") {
     return fallback;
 }
 
+export const ARTICLE_CONTENT_FIELDS = ["content", "body", "articleContent", "text", "html"];
+
+export function extractArticleContent(raw) {
+    if (!raw || typeof raw !== "object") return "";
+    for (const field of ARTICLE_CONTENT_FIELDS) {
+        const value = raw[field];
+        if (typeof value === "string" && value.trim().length > 0) {
+            const sanitized = sanitizeString(value, 500000, "");
+            if (sanitized) return sanitized;
+        }
+    }
+    for (const field of ARTICLE_CONTENT_FIELDS) {
+        const value = raw[field];
+        if (typeof value === "string" && value.length > 0) {
+            return sanitizeString(value, 500000, "");
+        }
+    }
+    return "";
+}
+
 /**
  * Validate and Sanitize Article Data strictly before saving to Firestore
  * Throws an Error with Malayalam explanation if critical validation fails
@@ -635,7 +655,7 @@ export function validateAndSanitizeArticleForSave(raw, options = {}) {
     const status = sanitizeString(raw.status, 50, "published").trim().toLowerCase();
 
     // Published articles need a complete body; drafts may be saved while still in progress.
-    const content = sanitizeString(raw.content, 500000, "");
+    const content = extractArticleContent(raw);
     if (status !== "draft" && (!content || content.length < 5)) {
         throw new Error("ലേഖനത്തിന്റെ ഉള്ളടക്കം (Content) നിർബന്ധമാണ്.");
     }
@@ -863,7 +883,7 @@ export function normalizeArticleDoc(rawDoc, docId = "") {
     ]) || imageUrl;
     const slug = sanitizeString(rawDoc.slug || slugifyText(title), 200, "");
     const bookSlug = sanitizeString(rawDoc.bookSlug || (rawDoc.bookName ? slugifyText(rawDoc.bookName) : (rawDoc.playlistName ? slugifyText(rawDoc.playlistName) : "")), 200, "");
-    const content = sanitizeString(rawDoc.content, 500000, "");
+    const content = extractArticleContent(rawDoc);
     
     const rawExcerptVal = rawDoc.excerpt || rawDoc.intro || rawDoc.introduction || rawDoc.summary || "";
     const hasCustomExcerpt = Boolean(rawExcerptVal && String(rawExcerptVal).trim());

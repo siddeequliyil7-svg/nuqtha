@@ -645,17 +645,26 @@ import { db, firebaseConfig, collection, getDocs, getDoc, setDoc as firestoreSet
 import {
     validateAndSanitizeArticleForSave,
     normalizeArticleDoc,
+    extractArticleContent,
     sanitizePlacement,
     sanitizePriority,
     sanitizeCategory,
     sanitizeString,
     sanitizeImageUrl,
+    sanitizeUrl,
     parseTimestampMillis,
     slugifyText,
     transliterateMalayalam,
     getStoryUrl,
     getArticleImageUrl
 } from "./schema-validator.js";
+import {
+    buildArticleUpdatePayload,
+    buildUpdatedArticleLocalRecord,
+    fetchFullArticleForEdit,
+    hydrateArticleContentTextarea,
+    resolveEditableArticleRecord
+} from "./js/admin-article-editor.js";
 
 // Helper function to sanitize slug for SEO URLs
 export function generateSlug(text) {
@@ -772,6 +781,9 @@ if (typeof window !== "undefined") {
 }
 
 let editingArticleId = null; // null = create mode, string = edit mode
+let activeEditingArticleRecord = null;
+let activeEditingContentDraft = "";
+let editArticleLoadToken = 0;
 let currentArticlesList = [];
 let articleStatusFilter = "published";
 let bookStatusFilter = "published";
@@ -943,6 +955,13 @@ async function populateCategoryControls(
     preservedBookCategoryLabel = ""
 ) {
     const requestId = ++categoryControlsRequest;
+    const activeEditCategory = editingArticleId
+        ? getStoredArticleCategory(activeEditingArticleRecord)
+        : { id: "", label: "" };
+    const effectiveSelectedCategoryId = selectedCategoryId ||
+        (editingArticleId ? (document.getElementById("art-category")?.value || activeEditCategory.id || "") : "");
+    const effectivePreservedLabel = preservedCategoryLabel ||
+        (editingArticleId ? activeEditCategory.label : "");
     try {
         const categories = await getAdminCategoryOptions();
         if (requestId !== categoryControlsRequest) return;
@@ -953,8 +972,8 @@ async function populateCategoryControls(
         setCategorySelectOptions(
             articleSelect,
             categories,
-            selectedCategoryId,
-            preservedCategoryLabel,
+            effectiveSelectedCategoryId,
+            effectivePreservedLabel,
             categories[0]?.slug
         );
         const bookCategories = [...categories];
@@ -980,8 +999,8 @@ async function populateCategoryControls(
         setCategorySelectOptions(
             document.getElementById("art-category"),
             DEFAULT_ADMIN_CATEGORIES,
-            selectedCategoryId,
-            preservedCategoryLabel,
+            effectiveSelectedCategoryId,
+            effectivePreservedLabel,
             "history"
         );
         setCategorySelectOptions(
@@ -1353,6 +1372,19 @@ export function switchAdminTab(tabName) {
     // Update window hash without scrolling
     history.replaceState(null, null, `#tab=${tabName}`);
 
+    // Preserve and re-sync article editor state when returning to Create/Edit tab
+    if (tabName === "create" && editingArticleId) {
+        const contentInput = document.getElementById("art-content");
+        if (contentInput && !String(contentInput.value || "").trim() && activeEditingContentDraft) {
+            hydrateArticleContentTextarea(contentInput, activeEditingContentDraft, {
+                editingId: editingArticleId,
+                activeEditingId: editingArticleId
+            });
+        }
+        const editNoticeBanner = document.getElementById("edit-notice-banner");
+        if (editNoticeBanner) editNoticeBanner.classList.remove("hidden");
+    }
+
     // If switching to analytics tab, refresh rendering
     if (tabName === "analytics") {
         if (typeof renderReadingActivityTable === "function") renderReadingActivityTable();
@@ -1442,6 +1474,16 @@ function initArticleForm() {
         });
     }
 
+    const artContentInput = document.getElementById("art-content");
+    if (artContentInput && artContentInput.dataset.draftSyncBound !== "true") {
+        artContentInput.dataset.draftSyncBound = "true";
+        artContentInput.addEventListener("input", () => {
+            if (editingArticleId) {
+                activeEditingContentDraft = artContentInput.value;
+            }
+        });
+    }
+
     initAdminExcerptControls();
 }
 
@@ -1499,8 +1541,11 @@ async function handleFormSubmit(event) {
     try {
         // Collect raw form fields
         const rawTitle = document.getElementById("art-title")?.value || "";
-        const existingArticle = editingArticleId
+        const listArticle = editingArticleId
             ? currentArticlesList.find(article => article.id === editingArticleId)
+            : null;
+        const existingArticle = editingArticleId
+            ? resolveEditableArticleRecord(listArticle, activeEditingArticleRecord, editingArticleId)
             : null;
         const existingCategory = getStoredArticleCategory(existingArticle);
         const rawCategoryId = document.getElementById("art-category")?.value || (editingArticleId ? existingCategory.id : "");
@@ -1639,7 +1684,9 @@ async function handleFormSubmit(event) {
 
         let resolvedAudioUrl = articleAudioChanged
             ? ""
-            : (editingArticleId ? existingArticleAudioUrl : "");
+            : (editingArticleId
+                ? (existingArticleAudioUrl || sanitizeUrl(existingArticle?.audioUrl || existingArticle?.audio || "", ""))
+                : "");
         if (selectedAudioFile) {
             const audioContentType = resolveAudioContentType(selectedAudioFile);
             resolvedAudioUrl = await uploadFile(selectedAudioFile, `articles/${targetArticleId}/audio`, {
@@ -1680,38 +1727,37 @@ async function handleFormSubmit(event) {
             parentBookId: resolvedBookId,
             bookSlug: resolvedBookSlug,
             tags: existingArticle?.tags || [],
+            chapters: editingArticleId ? existingArticle?.chapters : [],
+            volume: editingArticleId ? (existingArticle?.volume || "") : "",
+            issue: editingArticleId ? (existingArticle?.issue || "") : "",
+            leadTitle: editingArticleId ? (existingArticle?.leadTitle || "") : "",
+            featuredTitle: editingArticleId ? (existingArticle?.featuredTitle || "") : "",
+            isPremium: editingArticleId ? Boolean(existingArticle?.isPremium) : false,
+            price: editingArticleId && Number.isFinite(Number(existingArticle?.price)) ? Number(existingArticle.price) : 0,
+            apkUrl: editingArticleId ? (existingArticle?.apkUrl || "") : "",
             type: isBookCover ? "BOOK" : "ARTICLE",
             status: contentStatus,
             audioUrl: resolvedAudioUrl,
-            date: new Date().toLocaleDateString("en-GB")
+            date: editingArticleId && existingArticle?.date
+                ? existingArticle.date
+                : new Date().toLocaleDateString("en-GB")
         }, { imageWillBeUploaded: articleImageChanged || !editingArticleId });
         Object.assign(sanitized, imageFields);
 
         if (editingArticleId) {
-            // UPDATE EXISTING ARTICLE IN FIRESTORE
+            // UPDATE EXISTING ARTICLE IN FIRESTORE (preserves createdAt, counters, audioUrl, content)
             const articleRef = doc(db, "articles", editingArticleId);
-            const updatePayload = {
-                ...sanitized,
-                category: selectedCategory?.slug || existingCategory.label || sanitized.category,
-                categoryId: selectedCategory?.slug ||
-                    existingArticle?.categoryId ||
-                    existingArticle?.categorySlug ||
-                    existingCategory.id ||
-                    sanitized.categoryId,
-                ...(selectedCategory
-                    ? { categorySlug: selectedCategory.slug }
-                    : existingArticle?.categorySlug
-                        ? { categorySlug: existingArticle.categorySlug }
-                        : existingCategory.id
-                            ? { categorySlug: existingCategory.id }
-                            : {}),
-                hasCustomExcerpt: Boolean(typedExcerpt),
-                storedExcerpt: typedExcerpt,
-                excerpt: typedExcerpt,
-                ...imageFields,
-                publishedAt: contentStatus === "published" ? serverTimestamp() : null,
-                updatedAt: serverTimestamp()
-            };
+            const updatePayload = buildArticleUpdatePayload({
+                sanitized,
+                existingArticle,
+                existingRawDoc: activeEditingArticleRecord,
+                typedExcerpt,
+                selectedCategory,
+                existingCategory,
+                imageFields,
+                contentStatus,
+                serverTimestampVal: serverTimestamp()
+            });
 
             await updateDoc(articleRef, updatePayload);
             const savedThumbPreview = imageFields.thumbnailUrl || imageFields.thumbUrl || imageFields.imageUrl || "";
@@ -1737,19 +1783,20 @@ async function handleFormSubmit(event) {
             existingArticleAudioUrl = sanitized.audioUrl || "";
             selectedAudioFile = null;
             articleAudioChanged = false;
+            activeEditingContentDraft = updatePayload.content || uploadedContent || "";
             const artAudioInput = document.getElementById("art-audio-input");
             if (artAudioInput) artAudioInput.value = "";
             syncAdminAudioPreviewUI({ url: existingArticleAudioUrl });
 
             const localIndex = currentArticlesList.findIndex(article => article.id === editingArticleId);
             const previousRecord = localIndex === -1 ? { id: editingArticleId, __adminCollection: "articles" } : currentArticlesList[localIndex];
-            const updatedRecord = {
-                ...previousRecord,
-                ...updatePayload,
-                id: editingArticleId,
-                __adminCollection: "articles",
-                updatedAt: new Date()
-            };
+            const updatedRecord = buildUpdatedArticleLocalRecord({
+                previousRecord,
+                existingRawDoc: activeEditingArticleRecord,
+                updatePayload,
+                editingArticleId
+            });
+            activeEditingArticleRecord = updatedRecord;
             if (localIndex === -1) currentArticlesList.unshift(updatedRecord);
             else currentArticlesList[localIndex] = updatedRecord;
             articleStatusFilter = contentStatus;
@@ -1955,6 +2002,9 @@ function resetFormFields() {
 
 function exitEditMode() {
     editingArticleId = null;
+    activeEditingArticleRecord = null;
+    activeEditingContentDraft = "";
+    editArticleLoadToken += 1;
     clearSubmitButtonFeedback();
     resetFormFields();
 
@@ -1970,14 +2020,39 @@ function exitEditMode() {
 }
 
 // Global startEditArticle called from Tab 3 or anywhere
-window.startEditArticle = function (id) {
-    const art = currentArticlesList.find(a => a.id === id);
+window.startEditArticle = async function (id) {
+    const loadToken = ++editArticleLoadToken;
+    const listRecord = currentArticlesList.find(a => a.id === id) ||
+        (Array.isArray(FALLBACK_ARTICLES) ? FALLBACK_ARTICLES.find(a => a.id === id) : null) ||
+        null;
+
+    // Inspect the full Firestore document so cached/lightweight records or body aliases
+    // (`body`, `articleContent`, `text`, `html`) always hydrate the editor body cleanly.
+    const art = await fetchFullArticleForEdit({
+        id,
+        fallbackRecord: listRecord,
+        db,
+        docFn: doc,
+        getDocFn: getDoc
+    });
+
+    if (loadToken !== editArticleLoadToken) return;
+
     if (!art) {
         showGlobalStatus("ലേഖനം കണ്ടെത്താനായില്ല!", "error");
         return;
     }
 
     editingArticleId = id;
+    activeEditingArticleRecord = art;
+    const existingListIndex = currentArticlesList.findIndex(a => a.id === id);
+    if (existingListIndex >= 0) {
+        currentArticlesList[existingListIndex] = {
+            ...currentArticlesList[existingListIndex],
+            ...art
+        };
+    }
+
     clearSubmitButtonFeedback();
     const savedCoverUrl = getArticleImageUrl(art, "");
     const savedThumbnailUrl = getArticleImageUrl({
@@ -1995,7 +2070,7 @@ window.startEditArticle = function (id) {
     selectedCoverFile = null;
     selectedThumbFile = null;
     selectedAudioFile = null;
-    existingArticleAudioUrl = typeof art.audioUrl === "string" ? art.audioUrl.trim() : "";
+    existingArticleAudioUrl = sanitizeUrl(art.audioUrl || art.audio || "", "");
     articleAudioChanged = false;
     selectedBase64Image = "";
     selectedBase64Thumbnail = "";
@@ -2033,7 +2108,15 @@ window.startEditArticle = function (id) {
             updateAdminExcerptUI();
         }
     }
-    if (contentInput) contentInput.value = art.content || "";
+    const resolvedBody = extractArticleContent(art);
+    activeEditingContentDraft = resolvedBody;
+    if (contentInput) {
+        hydrateArticleContentTextarea(contentInput, resolvedBody, {
+            editingId: id,
+            activeEditingId: editingArticleId,
+            force: true
+        });
+    }
 
     // Tab 2: Layout & Playlist
     const placementInput = document.getElementById("art-placement");
@@ -2204,6 +2287,7 @@ function bindRichTextEditorToolbar({
         const selected = text.substring(start, end) || defaultPlaceholder;
         const replacement = prefix + selected + suffix;
         contentTextarea.value = text.substring(0, start) + replacement + text.substring(end);
+        contentTextarea.dispatchEvent(new Event("input", { bubbles: true }));
         contentTextarea.focus();
         contentTextarea.setSelectionRange(start + prefix.length, start + prefix.length + selected.length);
     }
@@ -2229,6 +2313,7 @@ function bindRichTextEditorToolbar({
                 if (selected.startsWith("==") && selected.endsWith("==") && selected.length >= 4) {
                     const unwrapped = selected.substring(2, selected.length - 2);
                     contentTextarea.value = text.substring(0, start) + unwrapped + text.substring(end);
+                    contentTextarea.dispatchEvent(new Event("input", { bubbles: true }));
                     contentTextarea.focus();
                     contentTextarea.setSelectionRange(start, start + unwrapped.length);
                     return;
@@ -2237,6 +2322,7 @@ function bindRichTextEditorToolbar({
                 const after2 = text.substring(end, end + 2);
                 if (before2 === "==" && after2 === "==") {
                     contentTextarea.value = text.substring(0, start - 2) + selected + text.substring(end + 2);
+                    contentTextarea.dispatchEvent(new Event("input", { bubbles: true }));
                     contentTextarea.focus();
                     contentTextarea.setSelectionRange(start - 2, start - 2 + selected.length);
                     return;
@@ -2259,12 +2345,14 @@ function bindRichTextEditorToolbar({
                 const selected = text.substring(start, end);
                 const stripped = selected.replace(/==/g, "");
                 contentTextarea.value = text.substring(0, start) + stripped + text.substring(end);
+                contentTextarea.dispatchEvent(new Event("input", { bubbles: true }));
                 contentTextarea.focus();
                 contentTextarea.setSelectionRange(start, start + stripped.length);
             } else {
                 if (text.includes("==")) {
                     if (confirm("ലേഖനത്തിലെ എല്ലാ ഹൈലൈറ്റുകളും (==) നീക്കം ചെയ്യണമോ?")) {
                         contentTextarea.value = text.replace(/==/g, "");
+                        contentTextarea.dispatchEvent(new Event("input", { bubbles: true }));
                         contentTextarea.focus();
                     }
                 } else {
@@ -2353,6 +2441,7 @@ function bindRichTextEditorToolbar({
             const start = contentTextarea.selectionStart;
             const text = contentTextarea.value;
             contentTextarea.value = text.substring(0, start) + insertTag + text.substring(start);
+            contentTextarea.dispatchEvent(new Event("input", { bubbles: true }));
 
             pendingLocalBase64 = "";
             imgOptionsModal.classList.add("hidden");
@@ -3848,9 +3937,16 @@ function initChapterWriter() {
         }
     }
 
-    function startEditChapter(id) {
-        const art = (activeBookChapters && activeBookChapters.find(c => c.id === id)) ||
+    async function startEditChapter(id) {
+        const localArt = (activeBookChapters && activeBookChapters.find(c => c.id === id)) ||
                     (currentArticlesList && currentArticlesList.find(a => a.id === id));
+        const art = await fetchFullArticleForEdit({
+            id,
+            fallbackRecord: localArt,
+            db,
+            docFn: doc,
+            getDocFn: getDoc
+        });
         if (!art) {
             showChapterInlineMsg("അധ്യായം കണ്ടെത്താനായില്ല.", "error");
             return;
@@ -3874,7 +3970,7 @@ function initChapterWriter() {
             if (art.slug) chapterSlugInput.dataset.touched = "true";
             else delete chapterSlugInput.dataset.touched;
         }
-        if (contentInput) contentInput.value = art.content || "";
+        if (contentInput) contentInput.value = extractArticleContent(art);
         if (transcriptionInput) transcriptionInput.value = art.transcription || "";
         if (excerptInput) excerptInput.value = art.storedExcerpt || (art.hasCustomExcerpt ? art.excerpt : "") || art.excerpt || "";
 
@@ -5440,7 +5536,9 @@ function listenToFirestoreArticles() {
         "imageBase64", "coverBase64", "base64"
     ];
     const cacheFields = [
-        "title", "bookTitle", "name", "author", "authorId", "date", "createdAt", "updatedAt",
+        "title", "bookTitle", "name", "author", "authorId", "transcription", "audioUrl", "audio",
+        "titleColor", "contentColor", "fontSize", "views", "viewCount",
+        "date", "createdAt", "updatedAt",
         "type", "category", "categoryId", "categorySlug", "status", "slug", "bookSlug", "bookId", "parentBookId", "bookName",
         "playlistName", "volume", "issue", "order", "priority", "placement", "showOnTable",
         "isBook", "isChapter", "isPremium", "price", "visible", "excerpt", "introduction",
@@ -5539,16 +5637,27 @@ function listenToFirestoreArticles() {
     function processArticlesData(rawItems) {
         if (!Array.isArray(rawItems) || rawItems.length === 0) return;
 
+        const previousById = new Map(
+            (Array.isArray(currentArticlesList) ? currentArticlesList : [])
+                .filter(item => item && item.id)
+                .map(item => [item.id, item])
+        );
         const items = rawItems
             .filter(d => d && !isExcludedAdminRecord(d))
             .map(d => {
+                const prev = d?.id ? previousById.get(d.id) : null;
                 const rawStatus = String(d?.status || "").trim().toLowerCase();
-                const normalized = normalizeArticleDoc({
+                const mergedRaw = {
                     ...d,
+                    ...(extractArticleContent(d) ? {} : (extractArticleContent(prev) ? { content: extractArticleContent(prev) } : {})),
                     status: rawStatus || (d?.visible === false ? "draft" : "published")
-                }, d?.id);
+                };
+                const normalized = normalizeArticleDoc(mergedRaw, d?.id);
                 return {
                     ...normalized,
+                    ...(prev?.views !== undefined && d?.views === undefined ? { views: prev.views } : (d?.views !== undefined ? { views: d.views } : {})),
+                    ...(prev?.viewCount !== undefined && d?.viewCount === undefined ? { viewCount: prev.viewCount } : (d?.viewCount !== undefined ? { viewCount: d.viewCount } : {})),
+                    ...(normalized.audioUrl ? {} : (prev?.audioUrl ? { audioUrl: prev.audioUrl } : {})),
                     categorySlug: String(d?.categorySlug || ""),
                     __adminCollection: d?.__adminCollection === "books" ? "books" : "articles"
                 };
@@ -5659,23 +5768,31 @@ function listenToFirestoreArticles() {
         const bookSource = Array.isArray(latestBooks) ? latestBooks : [];
         const cachedFallback = readBestCachedAdminRecords();
 
+        const existingLiveArticles = currentArticlesList.filter(item =>
+            item && item.__adminCollection !== "books" && !isBookCatalogRecord(item) && !isExcludedAdminRecord(item)
+        );
         const items = articleSource.length > 0
             ? articleSource.map(articleDoc => {
                 const raw = typeof articleDoc.data === "function" ? (articleDoc.data() || {}) : articleDoc;
                 const docId = articleDoc.id || raw.id;
                 const statusVal = String(raw.status || "").trim().toLowerCase() || (raw.visible === false ? "draft" : "published");
+                const normalized = normalizeArticleDoc({
+                    ...raw,
+                    status: statusVal,
+                    title: raw.title || raw.bookTitle || raw.name,
+                    id: articleDoc.id || docId
+                }, docId);
                 return {
-                    ...normalizeArticleDoc({
-                        ...raw,
-                        status: statusVal,
-                        title: raw.title || raw.bookTitle || raw.name,
-                        id: articleDoc.id || docId
-                    }, docId),
+                    ...normalized,
+                    ...(raw.views !== undefined ? { views: raw.views } : {}),
+                    ...(raw.viewCount !== undefined ? { viewCount: raw.viewCount } : {}),
                     categorySlug: String(raw.categorySlug || ""),
                     __adminCollection: "articles"
                 };
             }).filter(item => !isExcludedAdminRecord(item))
-            : cachedFallback.filter(item => item.__adminCollection !== "books" && !isBookCatalogRecord(item) && !isExcludedAdminRecord(item));
+            : (!articlesSettled && existingLiveArticles.length > 0
+                ? existingLiveArticles
+                : cachedFallback.filter(item => item.__adminCollection !== "books" && !isBookCatalogRecord(item) && !isExcludedAdminRecord(item)));
 
         const itemsById = new Map();
         const itemIndexBySlug = new Map();
