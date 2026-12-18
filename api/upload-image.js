@@ -14,6 +14,7 @@ import {
     readCleanEnv,
     verifyFirebaseIdToken
 } from "../js/server-firebase.js";
+import { createUploadAudioHandler } from "../js/upload-audio-handler.js";
 
 export const MAX_BLOB_IMAGE_BYTES = 4 * 1024 * 1024;
 export const ALLOWED_BLOB_IMAGE_MIMES = new Set([
@@ -226,13 +227,47 @@ async function extractUploadPayload(req, maxBytes = MAX_BLOB_IMAGE_BYTES) {
     return { buffer, declaredType, rawPath };
 }
 
+function isAudioUploadRequestMeta(req) {
+    const kind = getQueryParam(req, "kind").trim().toLowerCase();
+    if (kind === "audio") return true;
+
+    const headerMime = normalizeImageMimeType(req?.headers?.["content-type"] || "");
+    if (headerMime.startsWith("audio/")) return true;
+
+    const queryMime = normalizeImageMimeType(getQueryParam(req, "contentType") || "");
+    if (queryMime.startsWith("audio/")) return true;
+
+    if (req?.body && typeof req.body === "object" && !Buffer.isBuffer(req.body) && !(req.body instanceof Uint8Array)) {
+        const action = String(req.body.action || "").trim().toLowerCase();
+        const mediaType = String(req.body.mediaType || "").trim().toLowerCase();
+        const bodyMime = String(req.body.contentType || "").trim().toLowerCase();
+        if (action === "token" || mediaType === "audio" || bodyMime.startsWith("audio/")) {
+            return true;
+        }
+    }
+    return false;
+}
+
 export function createUploadImageHandler({
     verifyTokenFn = verifyFirebaseIdToken,
     isApprovedAdminFn = isApprovedServerAdmin,
     readEnvFn = readCleanEnv,
+    generateClientTokenFn,
     putFn = put
 } = {}) {
+    const audioHandler = createUploadAudioHandler({
+        verifyTokenFn,
+        isApprovedAdminFn,
+        readEnvFn,
+        ...(generateClientTokenFn ? { generateClientTokenFn } : {}),
+        putFn
+    });
+
     return async function handler(req, res) {
+        if (isAudioUploadRequestMeta(req)) {
+            return audioHandler(req, res);
+        }
+
         applyApiSecurityHeaders(res, "POST, OPTIONS");
 
         if (req.method === "OPTIONS") {
@@ -244,6 +279,28 @@ export function createUploadImageHandler({
 
         if (req.method !== "POST") {
             return res.status(405).json({ error: "Method Not Allowed" });
+        }
+
+        // If raw JSON stream arrived without ?kind=audio, peek parsed JSON safely so
+        // body-driven audio token requests still route without consuming the stream twice.
+        const rawContentTypeHeader = String(req?.headers?.["content-type"] || "");
+        const headerContentType = normalizeImageMimeType(rawContentTypeHeader);
+        if (
+            headerContentType === "application/json" &&
+            (req?.body === undefined || req?.body === null)
+        ) {
+            try {
+                const parsedBody = await parseJsonRequestBody(req);
+                const wrappedReq = { ...req, body: parsedBody };
+                if (isAudioUploadRequestMeta(wrappedReq)) {
+                    return audioHandler(wrappedReq, res);
+                }
+                req = wrappedReq;
+            } catch (parseErr) {
+                return res.status(Number(parseErr?.status) || 400).json({
+                    error: parseErr?.message || "Invalid JSON request body."
+                });
+            }
         }
 
         let isAdminCaller = false;

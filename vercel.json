@@ -100,6 +100,7 @@
       ],
       "destination": "/api/og"
     },
+    { "source": "/api/upload-audio", "destination": "/api/upload-image?kind=audio" },
     { "source": "/article", "destination": "/article.html" },
     { "source": "/admin", "destination": "/admin.html" },
     { "source": "/admin/", "destination": "/admin.html" },

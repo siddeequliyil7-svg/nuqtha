@@ -20,7 +20,7 @@ export const VERCEL_BLOB_ALLOWED_AUDIO_TYPES = [
     "audio/ogg",
     "audio/webm"
 ];
-export const VERCEL_BLOB_AUDIO_UPLOAD_ENDPOINT = "/api/upload-audio";
+export const VERCEL_BLOB_AUDIO_UPLOAD_ENDPOINT = "/api/upload-image?kind=audio";
 export const STORAGE_CACHE_CONTROL = "public, max-age=31536000, immutable";
 
 export const LEGACY_IMAGE_CLEAR_FIELDS = {
@@ -553,7 +553,8 @@ export async function uploadAudioViaVercelBlob({
         return publicUrl;
     } catch (directError) {
         if (file.size <= 4 * 1024 * 1024 && directError?.code === "blob/network-error") {
-            const proxyUrl = `${endpoint}?path=${encodeURIComponent(cleanPath)}&contentType=${encodeURIComponent(mime)}`;
+            const separator = endpoint.includes("?") ? "&" : "?";
+            const proxyUrl = `${endpoint}${separator}path=${encodeURIComponent(cleanPath)}&contentType=${encodeURIComponent(mime)}`;
             const proxyRes = await fetchFn(proxyUrl, {
                 method: "POST",
                 headers: {

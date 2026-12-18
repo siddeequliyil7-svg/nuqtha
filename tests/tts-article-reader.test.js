@@ -4,8 +4,9 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import { validateAndSanitizeArticleForSave, normalizeArticleDoc } from "../schema-validator.js";
-import { createUploadAudioHandler, sanitizeAudioBlobPath, normalizeAudioMimeType } from "../api/upload-audio.js";
-import { uploadAudioViaVercelBlob } from "../js/admin-storage-images.js";
+import { createUploadAudioHandler, sanitizeAudioBlobPath, normalizeAudioMimeType } from "../js/upload-audio-handler.js";
+import { createUploadImageHandler } from "../api/upload-image.js";
+import { uploadAudioViaVercelBlob, VERCEL_BLOB_AUDIO_UPLOAD_ENDPOINT } from "../js/admin-storage-images.js";
 
 function createMockRes() {
     const state = { statusCode: 200, headers: {}, body: null };
@@ -66,12 +67,25 @@ assert.ok(guardJs.includes("isAudioUploadRequest") && guardJs.includes("uploadAu
     assert.equal(normalized.audioUrl, "https://cdn.example.com/clip.mp3");
 }
 
-// /api/upload-audio endpoint auth, validation, token issuance & binary fallback tests
+// Vercel Hobby plan guard: never exceed 12 serverless functions in /api/
 {
+    const apiFiles = fs.readdirSync("api").filter((name) => name.endsWith(".js"));
+    assert.ok(apiFiles.length <= 12, `Expected <= 12 serverless functions in /api/, found ${apiFiles.length}: ${apiFiles.join(", ")}`);
+    const vercelConfig = JSON.parse(fs.readFileSync("vercel.json", "utf8"));
+    assert.ok(
+        Array.isArray(vercelConfig.rewrites) &&
+        vercelConfig.rewrites.some((r) => r.source === "/api/upload-audio" && r.destination === "/api/upload-image?kind=audio"),
+        "vercel.json must rewrite /api/upload-audio to /api/upload-image?kind=audio"
+    );
+}
+
+// /api/upload-image?kind=audio endpoint auth, validation, token issuance & binary fallback tests
+{
+    assert.equal(VERCEL_BLOB_AUDIO_UPLOAD_ENDPOINT, "/api/upload-image?kind=audio");
     assert.equal(normalizeAudioMimeType("audio/mp3; charset=utf-8"), "audio/mpeg");
     assert.equal(sanitizeAudioBlobPath("articles/art-1/audio", "audio/mpeg"), "articles/art-1/audio.mp3");
 
-    const handler = createUploadAudioHandler({
+    const sharedOpts = {
         verifyTokenFn: async (req) => {
             if (!req.headers?.authorization) {
                 const err = new Error("Authentication required.");
@@ -91,20 +105,28 @@ assert.ok(guardJs.includes("isAudioUploadRequest") && guardJs.includes("uploadAu
             url: `https://store123.public.blob.vercel-storage.com/${blobPath}`,
             pathname: blobPath
         })
-    });
+    };
 
-    // Unauthorized request -> 401
+    const audioHandler = createUploadAudioHandler(sharedOpts);
+    const unifiedImageHandler = createUploadImageHandler(sharedOpts);
+
+    // Unauthorized request -> 401 (both direct handler & unified /api/upload-image?kind=audio)
     {
         const { res, state } = createMockRes();
-        await handler({ method: "POST", headers: { "content-type": "application/json" }, body: {} }, res);
+        await audioHandler({ method: "POST", headers: { "content-type": "application/json" }, body: {} }, res);
         assert.equal(state.statusCode, 401);
+
+        const { res: uRes, state: uState } = createMockRes();
+        await unifiedImageHandler({ method: "POST", url: "/api/upload-image?kind=audio", headers: { "content-type": "application/json" }, body: {} }, uRes);
+        assert.equal(uState.statusCode, 401);
     }
 
-    // Valid client token issuance -> 200
+    // Valid client token issuance -> 200 via unified /api/upload-image?kind=audio
     {
         const { res, state } = createMockRes();
-        await handler({
+        await unifiedImageHandler({
             method: "POST",
+            url: "/api/upload-image?kind=audio",
             headers: { authorization: "Bearer valid-admin", "content-type": "application/json" },
             body: { action: "token", path: "articles/art-1/audio", contentType: "audio/mp3", size: 8 * 1024 * 1024 }
         }, res);
@@ -114,11 +136,25 @@ assert.ok(guardJs.includes("isAudioUploadRequest") && guardJs.includes("uploadAu
         assert.match(state.body.uploadUrl, /^https:\/\/vercel\.com\/api\/blob\/\?pathname=/);
     }
 
+    // Binary audio proxy upload via unified /api/upload-image?kind=audio -> 200
+    {
+        const { res, state } = createMockRes();
+        await unifiedImageHandler({
+            method: "POST",
+            url: "/api/upload-image?kind=audio&path=articles/art-1/audio&contentType=audio%2Fmpeg",
+            headers: { authorization: "Bearer valid-admin", "content-type": "audio/mpeg" },
+            body: Buffer.from("ID3binary-mp3-data")
+        }, res);
+        assert.equal(state.statusCode, 200);
+        assert.equal(state.body.url, "https://store123.public.blob.vercel-storage.com/articles/art-1/audio.mp3");
+    }
+
     // Oversize > 25MB -> 413
     {
         const { res, state } = createMockRes();
-        await handler({
+        await unifiedImageHandler({
             method: "POST",
+            url: "/api/upload-image?kind=audio",
             headers: { authorization: "Bearer valid-admin", "content-type": "application/json" },
             body: { action: "token", path: "articles/art-1/audio", contentType: "audio/mpeg", size: 30 * 1024 * 1024 }
         }, res);
@@ -135,7 +171,7 @@ assert.ok(guardJs.includes("isAudioUploadRequest") && guardJs.includes("uploadAu
             idToken: "firebase-admin-token",
             fetchFn: async (url, init) => {
                 requests.push({ url, method: init.method, headers: init.headers });
-                if (url === "/api/upload-audio") {
+                if (url === "/api/upload-image?kind=audio") {
                     return new Response(JSON.stringify({
                         success: true,
                         clientToken: "vercel_blob_client_store123_abc",
@@ -150,6 +186,7 @@ assert.ok(guardJs.includes("isAudioUploadRequest") && guardJs.includes("uploadAu
             }
         });
         assert.equal(uploadedUrl, "https://store123.public.blob.vercel-storage.com/articles/art-1/audio-xyz.mp3");
+        assert.equal(requests[0].url, "/api/upload-image?kind=audio");
         assert.equal(requests[0].method, "POST");
         assert.equal(requests[1].method, "PUT");
         assert.equal(requests[1].headers.Authorization, "Bearer vercel_blob_client_store123_abc");

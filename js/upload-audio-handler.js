@@ -1,10 +1,11 @@
 /**
- * NUQTHA — Authenticated Admin Audio Upload Endpoint (/api/upload-audio)
+ * NUQTHA — Authenticated Admin Audio Upload Handler
  *
+ * Shared handler invoked by /api/upload-image?kind=audio (and /api/upload-audio rewrite)
+ * to keep Vercel Hobby serverless function count <= 12.
  * Verifies the caller's Firebase ID token and approved admin email, enforces
  * audio MIME and size limits (up to 25 MB), and issues short-lived scoped
- * Vercel Blob client tokens (for direct browser upload bypassing serverless body limits)
- * or handles direct <= 4 MB binary audio uploads.
+ * Vercel Blob client tokens or handles direct <= 4 MB binary audio uploads.
  */
 
 import { put } from "@vercel/blob";
@@ -15,7 +16,7 @@ import {
     parseJsonRequestBody,
     readCleanEnv,
     verifyFirebaseIdToken
-} from "../js/server-firebase.js";
+} from "./server-firebase.js";
 
 export const MAX_BLOB_AUDIO_BYTES = 25 * 1024 * 1024;
 export const MAX_SERVER_PROXY_AUDIO_BYTES = 4 * 1024 * 1024;
@@ -274,5 +275,3 @@ export function createUploadAudioHandler({
         }
     };
 }
-
-export default createUploadAudioHandler();
