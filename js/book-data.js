@@ -445,8 +445,7 @@ export function filterAndSortChapters(bookDoc, allArticles, options = {}) {
                 if (!isEligibleChapterRecord(found, bookDoc, { includeDrafts })) return null;
             } else {
                 if (!ch || typeof ch !== "object" || !String(ch.title || "").trim()) return null;
-                const hasInlineBody = String(ch.content || ch.body || "").trim().length > 0;
-                if (!isFallbackBook && (isSyntheticFallbackStubChapterId(chapterId) || !hasInlineBody)) {
+                if (!isFallbackBook && isSyntheticFallbackStubChapterId(chapterId)) {
                     return null;
                 }
                 if (!isEligibleChapterRecord(ch, bookDoc, { includeDrafts })) return null;
@@ -970,8 +969,7 @@ async function runGetBookChapters(bookId, options = {}) {
                     if (!isEligibleChapterRecord(found, bookDoc, { includeDrafts })) return;
                 } else {
                     if (!ch || typeof ch !== "object" || !String(ch.title || "").trim()) return;
-                    const hasInlineBody = String(ch.content || ch.body || "").trim().length > 0;
-                    if (!isFallbackBook && (isSyntheticFallbackStubChapterId(chId) || !hasInlineBody)) return;
+                    if (!isFallbackBook && isSyntheticFallbackStubChapterId(chId)) return;
                     if (!isEligibleChapterRecord(ch, bookDoc, { includeDrafts })) return;
                 }
                 const canonicalBookSlug = bookDoc.slug || bookDoc.bookSlug || "";
