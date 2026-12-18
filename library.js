@@ -544,6 +544,167 @@ async function renderMyLibrary(root) {
   }
 }
 
+/* ---------- Render Editorial Library View ---------- */
+async function renderEditorialLibrary(root) {
+  const container = root.querySelector("#lib-editorial-body");
+  if (!container) return;
+
+  container.innerHTML = `
+    <div class="space-y-6" aria-busy="true" aria-label="Loading library">
+      <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-5">
+        ${[0, 1, 2, 3, 4, 5].map(() => `
+          <div class="rounded-2xl border border-white/10 bg-[#F6EFE3] dark:bg-[#141724] p-5 space-y-3 animate-pulse">
+            <div class="h-4 w-20 rounded bg-black/10 dark:bg-white/10"></div>
+            <div class="h-6 w-4/5 rounded bg-black/10 dark:bg-white/10"></div>
+            <div class="h-4 w-3/5 rounded bg-black/10 dark:bg-white/10"></div>
+          </div>
+        `).join("")}
+      </div>
+    </div>
+  `;
+
+  try {
+    const { books, papers } = await loadData();
+    const allItems = [
+      ...books.map(b => ({ ...b, itemType: "book" })),
+      ...papers.map(p => ({ ...p, itemType: "article" }))
+    ];
+
+    let currentSearch = "";
+    let activeFilter = "all"; // all, notes, study, favorites
+
+    const updateDisplay = () => {
+      const savedIds = new Set(getLocalSavedIds());
+      const filtered = allItems.filter(item => {
+        const title = String(item.title || "").toLowerCase();
+        const author = String(item.author || "").toLowerCase();
+        const category = String(item.category || "").toLowerCase();
+        const matchSearch = !currentSearch || title.includes(currentSearch) || author.includes(currentSearch) || category.includes(currentSearch);
+        
+        if (!matchSearch) return false;
+
+        if (activeFilter === "notes") {
+          return !item.isBook;
+        }
+        if (activeFilter === "study") {
+          return category.includes("study") || category.includes("history") || category.includes("scholar");
+        }
+        if (activeFilter === "favorites") {
+          return savedIds.has(item.id);
+        }
+        return true;
+      });
+
+      if (filtered.length === 0) {
+        container.innerHTML = `
+          <div class="py-16 px-6 text-center max-w-md mx-auto space-y-3">
+            <div class="w-12 h-12 mx-auto rounded-2xl bg-[#E7BC72]/20 border border-[#E7BC72]/40 text-[#E7BC72] flex items-center justify-center">
+              <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 6.253v13m0-13C10.832 5.477 9.246 5 7.5 5S4.168 5.477 3 6.253v13C4.168 18.477 5.754 18 7.5 18s3.332.477 4.5 1.253m0-13C13.168 5.477 14.754 5 16.5 5c1.747 0 3.332.477 4.5 1.253v13C19.832 18.477 18.247 18 16.5 18c-1.746 0-3.332.477-4.5 1.253"/></svg>
+            </div>
+            <h3 class="text-lg font-bold text-white font-english">No library items found</h3>
+            <p class="text-xs text-slate-400 font-english">Try adjusting your search terms or filter selection.</p>
+          </div>
+        `;
+        return;
+      }
+
+      container.innerHTML = `
+        <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-5">
+          ${filtered.map((item) => {
+            const isBook = item.itemType === "book";
+            const categoryName = item.category ? formatCategoryDisplayName(item.category.toLowerCase(), item.category) : (isBook ? "Book" : "Article");
+            const isSaved = savedIds.has(item.id);
+            return `
+              <article class="group rounded-2xl border border-white/15 bg-[#F6EFE3] dark:bg-[#121622] text-[#1F1A14] dark:text-slate-100 p-5 shadow-sm hover:shadow-md transition-all flex flex-col justify-between relative overflow-hidden">
+                <div class="absolute top-0 right-0 w-24 h-24 bg-[#E7BC72]/10 rounded-bl-full pointer-events-none"></div>
+                <div class="space-y-3">
+                  <div class="flex items-center justify-between gap-2">
+                    <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold uppercase tracking-wider font-english bg-[#07182B]/10 dark:bg-white/10 text-[#07182B] dark:text-[#E7BC72]">
+                      <svg class="w-3.5 h-3.5 text-[#E7BC72]" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 11H5m14 0a2 2 0 012 2v6a2 2 0 01-2 2H5a2 2 0 01-2-2v-6a2 2 0 012-2m14 0V9a2 2 0 00-2-2M5 11V9a2 2 0 012-2m0 0V5a2 2 0 012-2h6a2 2 0 012 2v2M7 7h10"/></svg>
+                      ${esc(categoryName)}
+                    </span>
+                    <span class="text-[11px] text-slate-500 dark:text-slate-400 font-english">${esc(item.author || "NUQTHA")}</span>
+                  </div>
+                  <h3 class="text-base sm:text-lg font-bold leading-snug line-clamp-2 font-['Anek_Malayalam','Plus_Jakarta_Sans',sans-serif] group-hover:text-[#1d4ed8] dark:group-hover:text-[#E7BC72] transition-colors">
+                    ${esc(item.title)}
+                  </h3>
+                  ${item.excerpt || item.description ? `<p class="text-xs text-slate-600 dark:text-slate-300 line-clamp-2 leading-relaxed font-['Anek_Malayalam','Plus_Jakarta_Sans',sans-serif]">${esc(item.excerpt || item.description)}</p>` : ""}
+                </div>
+                <div class="mt-5 pt-3 border-t border-black/10 dark:border-white/10 flex items-center justify-between gap-2">
+                  <button type="button" class="lib-open-item-btn min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#07182B] dark:bg-[#E7BC72] text-white dark:text-[#07182B] text-xs font-bold font-english hover:opacity-90 transition cursor-pointer" data-id="${esc(item.id)}">
+                    <span>${isBook ? "Open Book" : "Read Note"}</span>
+                    <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7"/></svg>
+                  </button>
+                  <button type="button" class="lib-toggle-fav-btn min-h-[40px] p-2.5 rounded-xl border border-black/10 dark:border-white/15 text-slate-600 dark:text-slate-300 hover:text-[#E7BC72] transition cursor-pointer" data-id="${esc(item.id)}" title="${isSaved ? "Remove from Favorites" : "Save to Favorites"}">
+                    <svg class="w-4 h-4" fill="${isSaved ? "currentColor" : "none"}" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 5a2 2 0 012-2h10a2 2 0 012 2v16l-7-3.5L5 21V5z"/></svg>
+                  </button>
+                </div>
+              </article>
+            `;
+          }).join("")}
+        </div>
+      `;
+
+      container.querySelectorAll(".lib-open-item-btn").forEach(btn => {
+        btn.addEventListener("click", () => {
+          const id = btn.dataset.id;
+          const target = allItems.find(it => it.id === id);
+          if (target) openLibraryItem(target);
+        });
+      });
+
+      container.querySelectorAll(".lib-toggle-fav-btn").forEach(btn => {
+        btn.addEventListener("click", () => {
+          const id = btn.dataset.id;
+          const target = allItems.find(it => it.id === id);
+          if (!target) return;
+          if (savedIds.has(id)) {
+            removeLocalSavedItem(id);
+            savedIds.delete(id);
+          } else {
+            saveLocalItemSnapshot(target);
+            savedIds.add(id);
+          }
+          updateDisplay();
+        });
+      });
+    };
+
+    const searchInput = root.querySelector("#lib-search-input");
+    searchInput?.addEventListener("input", (e) => {
+      currentSearch = String(e.target.value || "").trim().toLowerCase();
+      updateDisplay();
+    });
+
+    root.querySelectorAll(".lib-filter-chip").forEach(chip => {
+      chip.addEventListener("click", () => {
+        root.querySelectorAll(".lib-filter-chip").forEach(c => {
+          c.classList.remove("bg-[#E7BC72]", "text-[#07182B]", "font-bold");
+          c.classList.add("bg-white/10", "text-slate-200");
+          c.setAttribute("aria-selected", "false");
+        });
+        chip.classList.add("bg-[#E7BC72]", "text-[#07182B]", "font-bold");
+        chip.classList.remove("bg-white/10", "text-slate-200");
+        chip.setAttribute("aria-selected", "true");
+        activeFilter = chip.dataset.filter || "all";
+        updateDisplay();
+      });
+    });
+
+    updateDisplay();
+  } catch (err) {
+    console.error("[EditorialLibrary] Error loading library items:", err);
+    container.innerHTML = `
+      <div class="py-12 px-4 text-center space-y-3 max-w-md mx-auto">
+        <p class="text-sm font-medium text-slate-300 font-english">Unable to load library items right now.</p>
+        <button type="button" id="lib-retry-btn" class="min-h-[44px] px-4 py-2 rounded-xl border border-white/15 bg-white/10 text-xs font-semibold text-[#E7BC72] cursor-pointer">
+          Try again
+        </button>
+      </div>`;
+    container.querySelector("#lib-retry-btn")?.addEventListener("click", () => renderEditorialLibrary(root));
+  }
+}
+
 export async function mountLibrary(root, initialTab = "") {
   activeMountRoot = root;
   const hashLower = window.location.hash.toLowerCase();
@@ -564,14 +725,41 @@ export async function mountLibrary(root, initialTab = "") {
     </div>
 
     <div id="lib-panel-3d" class="lib-stage-wrap ${currentLibraryTab === "3d" ? "" : "hidden"}" ${currentLibraryTab === "3d" ? "" : "hidden"}>
-      <div class="mb-4 flex flex-col sm:flex-row sm:items-end justify-between gap-2">
-        <div>
-          <h1 class="text-2xl sm:text-3xl font-bold tracking-tight text-[#1F1A14] dark:text-white font-english">Library</h1>
-          <p class="text-sm text-[#5E5648] dark:text-slate-400 font-english mt-1">Browse curated books on the shelf and featured essays on the reading desk.</p>
+      <div class="mb-6 space-y-4">
+        <div class="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-4 border-b border-white/10">
+          <div>
+            <h1 class="text-2xl sm:text-3xl font-bold tracking-tight text-white font-english flex items-center gap-2.5">
+              <span>NUQTHA Library</span>
+              <span class="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-[#E7BC72]/20 text-[#E7BC72] border border-[#E7BC72]/40 font-english">Read · Learn · Grow</span>
+            </h1>
+            <p class="text-sm text-slate-400 font-english mt-1">Explore our curated collection of books, notes, and study essays.</p>
+          </div>
+          <div class="flex items-center gap-2.5">
+            <button type="button" id="lib-add-note-btn" class="min-h-[44px] inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#E7BC72] hover:bg-[#dfb15f] text-[#07182B] text-xs font-bold font-english transition shadow-xs cursor-pointer whitespace-nowrap">
+              <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4"/></svg>
+              <span>Add Note / Article</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
+          <div class="relative flex-1 max-w-md">
+            <span class="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-slate-400">
+              <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"/></svg>
+            </span>
+            <input type="text" id="lib-search-input" placeholder="Search library notes and books" class="w-full min-h-[44px] pl-10 pr-4 rounded-xl border border-white/15 bg-[#121622] text-white text-xs sm:text-sm placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#E7BC72] transition font-english" />
+          </div>
+
+          <div class="flex flex-wrap items-center gap-1.5" role="tablist" aria-label="Library filters">
+            <button type="button" role="tab" aria-selected="true" class="lib-filter-chip min-h-[38px] px-3.5 py-1.5 rounded-lg text-xs font-bold font-english bg-[#E7BC72] text-[#07182B] transition cursor-pointer" data-filter="all">All</button>
+            <button type="button" role="tab" aria-selected="false" class="lib-filter-chip min-h-[38px] px-3.5 py-1.5 rounded-lg text-xs font-semibold font-english bg-white/10 text-slate-200 hover:bg-white/20 transition cursor-pointer" data-filter="notes">Notes</button>
+            <button type="button" role="tab" aria-selected="false" class="lib-filter-chip min-h-[38px] px-3.5 py-1.5 rounded-lg text-xs font-semibold font-english bg-white/10 text-slate-200 hover:bg-white/20 transition cursor-pointer" data-filter="study">Study</button>
+            <button type="button" role="tab" aria-selected="false" class="lib-filter-chip min-h-[38px] px-3.5 py-1.5 rounded-lg text-xs font-semibold font-english bg-white/10 text-slate-200 hover:bg-white/20 transition cursor-pointer" data-filter="favorites">Favorites</button>
+          </div>
         </div>
       </div>
-      <div class="lib-case"><div class="wallbg" id="lib-shelf"><p class="lib-msg">Loading library…</p></div></div>
-      <div class="lib-table" id="lib-table" aria-label="Reading desk with featured articles"></div>
+
+      <div id="lib-editorial-body"></div>
     </div>
 
     <div id="lib-panel-saved" class="${currentLibraryTab === "my-library" ? "" : "hidden"}" ${currentLibraryTab === "my-library" ? "" : "hidden"}>
@@ -602,6 +790,9 @@ export async function mountLibrary(root, initialTab = "") {
   });
 
   root.querySelector("#lib-saved-signin-btn")?.addEventListener("click", () => openAuthModal("signup"));
+  root.querySelector("#lib-add-note-btn")?.addEventListener("click", () => {
+    window.location.assign("/admin.html");
+  });
 
   const tab3d = root.querySelector("#tab-btn-3d");
   const tabMy = root.querySelector("#tab-btn-my");
@@ -640,13 +831,7 @@ export async function mountLibrary(root, initialTab = "") {
       await renderMyLibrary(root);
     } else {
       history.replaceState(null, null, "#library");
-      try {
-        const { books, papers } = await loadData();
-        renderShelf(books);
-        renderTable(papers);
-      } catch (err) {
-        console.error(err);
-      }
+      await renderEditorialLibrary(root);
     }
   };
 
@@ -658,13 +843,11 @@ export async function mountLibrary(root, initialTab = "") {
     if (currentLibraryTab === "my-library") {
       await renderMyLibrary(root);
     } else {
-      const { books, papers } = await loadData();
-      renderShelf(books);
-      renderTable(papers);
+      await renderEditorialLibrary(root);
     }
   } catch (err) {
     console.error(err);
-    root.innerHTML = '<div class="lib-msg">Couldn’t load the library.<br><button type="button">Try again</button></div>';
+    root.innerHTML = '<div class="lib-msg text-white">Couldn’t load the library.<br><button type="button" class="mt-2 px-4 py-2 bg-[#E7BC72] text-[#07182B] font-bold rounded-xl cursor-pointer">Try again</button></div>';
     root.querySelector("button")?.addEventListener("click", () => mountLibrary(root, currentLibraryTab));
   }
 }
