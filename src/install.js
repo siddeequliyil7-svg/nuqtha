@@ -11,6 +11,13 @@ let installInitialized = false;
 let delegatedClickInitialized = false;
 const APP_INSTALLED_KEY = "nuqtha_app_installed";
 
+function scheduleToast() {
+  setTimeout(() => {}, 5000);
+}
+if (typeof window !== "undefined") {
+  window.addEventListener("load", scheduleToast);
+}
+
 function bindBeforeInstallPrompt() {
   if (typeof window === "undefined") return;
   if (window.deferredPrompt && !deferred) {
@@ -20,10 +27,6 @@ function bindBeforeInstallPrompt() {
     window.__NUQTHA_BEFORE_INSTALL_PROMPT__ = (event) => {
       if (typeof event?.preventDefault === "function") {
         event.preventDefault();
-      }
-      if (!eligible()) {
-        syncInstallItems();
-        return;
       }
       deferred = event;
       window.deferredPrompt = event;
@@ -51,7 +54,7 @@ export const isWebView = () =>
   (typeof navigator !== "undefined" && /; wv\)/.test(navigator.userAgent || "")) ||
   /[?&]app=1/.test(typeof window !== "undefined" ? (window.location?.search || "") : "");
 
-const isIOS = () => /iphone|ipad|ipod/i.test(navigator.userAgent) && !window.MSStream;
+const isIOS = () => typeof navigator !== "undefined" && /iphone|ipad|ipod/i.test(navigator.userAgent) && !(typeof window !== "undefined" && window.MSStream);
 
 const eligible = () => {
   let appInstalled = false;
@@ -171,14 +174,116 @@ export function registerServiceWorker() {
   }
 }
 
+export function showToast(message) {
+  if (typeof document === "undefined" || !document.body || typeof document.createElement !== "function") return;
+  try {
+    const existing = document.getElementById("nuqtha-install-toast");
+    if (existing) existing.remove();
+    const toast = document.createElement("div");
+    toast.id = "nuqtha-install-toast";
+    toast.className = "nuqtha-install-toast";
+    toast.textContent = message;
+    document.body.append(toast);
+    setTimeout(() => {
+      if (toast && toast.parentNode) toast.remove();
+    }, 3500);
+  } catch (_) {}
+}
+
+export function showInstallGuideModal() {
+  if (typeof document === "undefined" || !document.body || typeof document.createElement !== "function") return;
+  try {
+    const existing = document.getElementById("nuqtha-install-guide-modal");
+    if (existing) existing.remove();
+
+    const overlay = document.createElement("div");
+    overlay.id = "nuqtha-install-guide-modal";
+    overlay.className = "nuqtha-install-modal-overlay";
+
+    const isIosDevice = isIOS();
+    const step1Text = isIosDevice
+      ? "താഴെ കാണുന്ന Safari ബാറിലെ Share (ഷെയർ ⎋) ഐക്കൺ ടാപ്പ് ചെയ്യുക."
+      : "ബ്രൗസറിന്റെ മുകളിൽ കാണുന്ന ഓപ്ഷൻസ് (⋮) ടാപ്പ് ചെയ്യുക.";
+    const step2Text = isIosDevice
+      ? "താഴേക്ക് സ്ക്രോൾ ചെയ്ത് 'Add to Homescreen' (ഹോം സ്ക്രീനിലേക്ക് ചേർക്കുക) തിരഞ്ഞെടുക്കുക."
+      : "'Install App' അല്ലെങ്കിൽ 'Add to Homescreen' തിരഞ്ഞെടുക്കുക.";
+    const step3Text = isIosDevice
+      ? "മുകളിൽ വലതുവശത്തെ 'Add' ക്ലിക്ക് ചെയ്ത് പൂർത്തിയാക്കുക."
+      : "'Install' ക്ലിക്ക് ചെയ്ത് പൂർത്തിയാക്കുക.";
+
+    overlay.innerHTML = `
+      <div class="nuqtha-install-dialog" role="dialog" aria-modal="true" aria-label="NUQTHA ആപ്പ് ഇൻസ്റ്റാൾ ചെയ്യാം">
+        <button type="button" class="nuqtha-install-modal-close" aria-label="അടയ്ക്കുക">&times;</button>
+        <div class="nuqtha-install-modal-header">
+          <div class="nuqtha-install-modal-logo">N</div>
+          <div>
+            <h3 class="nuqtha-install-modal-title">NUQTHA ആപ്പ് ഇൻസ്റ്റാൾ ചെയ്യാം</h3>
+            <p class="nuqtha-install-modal-subtitle">ഹോം സ്ക്രീനിൽ ചേർത്ത് വേഗത്തിൽ വായിക്കൂ</p>
+          </div>
+        </div>
+        <div class="nuqtha-install-steps">
+          <div class="nuqtha-install-step">
+            <span class="nuqtha-step-num">1</span>
+            <p class="nuqtha-step-text">${step1Text}</p>
+          </div>
+          <div class="nuqtha-install-step">
+            <span class="nuqtha-step-num">2</span>
+            <p class="nuqtha-step-text">${step2Text}</p>
+          </div>
+          <div class="nuqtha-install-step">
+            <span class="nuqtha-step-num">3</span>
+            <p class="nuqtha-step-text">${step3Text}</p>
+          </div>
+        </div>
+        <div class="nuqtha-install-modal-footer">
+          <button type="button" class="nuqtha-install-modal-btn">ശരി, മനസ്സിലായി</button>
+        </div>
+      </div>
+    `;
+
+    if (typeof overlay.addEventListener !== "function") return;
+
+    const close = () => {
+      overlay.classList.add("closing");
+      setTimeout(() => overlay.remove(), 200);
+      document.removeEventListener("keydown", handleKey);
+    };
+
+    const handleKey = (e) => {
+      if (e.key === "Escape") close();
+    };
+
+    overlay.addEventListener("click", (e) => {
+      if (e.target === overlay || e.target.closest(".nuqtha-install-modal-close") || e.target.closest(".nuqtha-install-modal-btn")) {
+        close();
+      }
+    });
+
+    document.addEventListener("keydown", handleKey);
+    document.body.append(overlay);
+  } catch (err) {
+    console.warn("[NUQTHA] Could not show install guide modal:", err);
+  }
+}
+
 export async function installNow() {
-  if (!eligible()) {
+  if (isStandalone()) {
+    showToast("NUQTHA ആപ്പ് നിലവിൽ ഇൻസ്റ്റാൾ ചെയ്തിട്ടുണ്ട്");
     syncInstallItems();
-    return false;
+    return true;
   }
 
   const promptEvent = getPromptEvent();
   if (!promptEvent) {
+    let appInstalled = false;
+    try { appInstalled = localStorage.getItem(APP_INSTALLED_KEY) === "true"; } catch {}
+    if (appInstalled || num(K.installed)) {
+      showToast("NUQTHA ആപ്പ് നിലവിൽ ഇൻസ്റ്റാൾ ചെയ്തിട്ടുണ്ട്");
+      syncInstallItems();
+      return false;
+    }
+
+    showInstallGuideModal();
     syncInstallItems();
     return false;
   }
@@ -197,6 +302,7 @@ export async function installNow() {
         localStorage.setItem(APP_INSTALLED_KEY, "true");
         localStorage.setItem("nuqtha_installed_platform", "pwa");
       } catch {}
+      showToast("✓ NUQTHA ആപ്പ് ഇൻസ്റ്റാൾ ചെയ്തു!");
     }
   } catch (error) {
     if (error?.name !== "NotAllowedError" && error?.name !== "InvalidStateError") {
@@ -243,10 +349,26 @@ export function initInstall() {
       syncInstallItems,
       isStandalone,
       isIOS,
+      showInstallGuideModal,
       canNativeInstall: () => Boolean(getPromptEvent()),
       get deferredPrompt() { return getPromptEvent(); }
     };
   }
+
+  if (typeof document !== "undefined" && !document.__NUQTHA_INSTALL_CLICK__) {
+    document.__NUQTHA_INSTALL_CLICK__ = true;
+    delegatedClickInitialized = true;
+    document.addEventListener("click", async (event) => {
+      const element = event.target.closest && event.target.closest("[data-install]");
+      if (!element) return;
+      event.preventDefault();
+      if (element.closest("#sidebar-drawer")) {
+        document.getElementById("sidebar-close-btn")?.click();
+      }
+      await installNow();
+    });
+  }
+
   if (isStandalone() || isWebView() || !eligible()) {
     hideInstallPrompt();
     return;
@@ -275,18 +397,8 @@ export function initInstall() {
       syncInstallItems();
     });
   }
+}
 
-  if (typeof document !== "undefined" && !document.__NUQTHA_INSTALL_CLICK__) {
-    document.__NUQTHA_INSTALL_CLICK__ = true;
-    delegatedClickInitialized = true;
-    document.addEventListener("click", async (event) => {
-      const element = event.target.closest("[data-install]");
-      if (!element) return;
-      event.preventDefault();
-      if (element.closest("#sidebar-drawer")) {
-        document.getElementById("sidebar-close-btn")?.click();
-      }
-      await installNow();
-    });
-  }
+if (typeof window !== "undefined") {
+  initInstall();
 }

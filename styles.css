@@ -5353,6 +5353,18 @@ html.dark .category-tag-bracket {
     stroke-width: 2;
 }
 
+.footer-install-button:hover,
+.drawer-install-link:hover {
+    border-color: #e7bc72;
+    color: #e7bc72;
+}
+
+.footer-install-button.hidden,
+.drawer-install-link.hidden,
+[data-install].hidden {
+    display: none !important;
+}
+
 .drawer-install-copy {
     display: grid;
     text-align: left;
@@ -5360,6 +5372,183 @@ html.dark .category-tag-bracket {
 
 .drawer-install-copy small {
     opacity: .75;
+}
+
+/* NUQTHA Install Modal & Toast */
+.nuqtha-install-modal-overlay {
+    position: fixed;
+    inset: 0;
+    z-index: 99999;
+    background: rgba(7, 24, 43, 0.78);
+    backdrop-filter: blur(8px);
+    -webkit-backdrop-filter: blur(8px);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 16px;
+    animation: nuqthaModalFadeIn 0.25s ease-out;
+}
+.nuqtha-install-modal-overlay.closing {
+    opacity: 0;
+    transition: opacity 0.2s ease-out;
+}
+@keyframes nuqthaModalFadeIn {
+    from { opacity: 0; }
+    to { opacity: 1; }
+}
+.nuqtha-install-dialog {
+    position: relative;
+    width: 100%;
+    max-width: 420px;
+    background: #0B1E34;
+    border: 1px solid rgba(231, 188, 114, 0.4);
+    border-radius: 20px;
+    padding: 24px 20px 20px;
+    color: #F6EFE3;
+    box-shadow: 0 24px 60px rgba(0, 0, 0, 0.6);
+    font-family: 'Anek Malayalam', 'Plus Jakarta Sans', system-ui, sans-serif;
+    animation: nuqthaModalScaleUp 0.25s cubic-bezier(0.16, 1, 0.3, 1);
+}
+@keyframes nuqthaModalScaleUp {
+    from { transform: scale(0.92); opacity: 0; }
+    to { transform: scale(1); opacity: 1; }
+}
+.nuqtha-install-modal-close {
+    position: absolute;
+    top: 14px;
+    right: 14px;
+    width: 32px;
+    height: 32px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: rgba(255, 255, 255, 0.08);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    border-radius: 50%;
+    color: #cbbba9;
+    font-size: 20px;
+    cursor: pointer;
+    line-height: 1;
+    transition: all 0.2s ease;
+}
+.nuqtha-install-modal-close:hover {
+    background: rgba(231, 188, 114, 0.2);
+    color: #E7BC72;
+}
+.nuqtha-install-modal-header {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    margin-bottom: 20px;
+}
+.nuqtha-install-modal-logo {
+    width: 48px;
+    height: 48px;
+    flex: 0 0 48px;
+    border-radius: 14px;
+    background: linear-gradient(135deg, #A8512C 0%, #D97746 100%);
+    border: 2px solid #E7BC72;
+    color: #fff;
+    font-family: Georgia, serif;
+    font-size: 24px;
+    font-weight: bold;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    box-shadow: 0 6px 16px rgba(168, 81, 44, 0.35);
+}
+.nuqtha-install-modal-title {
+    margin: 0;
+    font-size: 1.15rem;
+    font-weight: 700;
+    color: #F6EFE3;
+    line-height: 1.3;
+}
+.nuqtha-install-modal-subtitle {
+    margin: 4px 0 0;
+    font-size: 0.8rem;
+    color: #E7BC72;
+    opacity: 0.9;
+    line-height: 1.4;
+}
+.nuqtha-install-steps {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    margin-bottom: 22px;
+}
+.nuqtha-install-step {
+    display: flex;
+    align-items: flex-start;
+    gap: 12px;
+    background: rgba(255, 255, 255, 0.04);
+    border: 1px solid rgba(231, 188, 114, 0.15);
+    border-radius: 12px;
+    padding: 12px 14px;
+}
+.nuqtha-step-num {
+    width: 24px;
+    height: 24px;
+    flex: 0 0 24px;
+    border-radius: 50%;
+    background: #E7BC72;
+    color: #07182B;
+    font-weight: 700;
+    font-size: 13px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    margin-top: 1px;
+}
+.nuqtha-step-text {
+    margin: 0;
+    font-size: 0.88rem;
+    line-height: 1.5;
+    color: #F6EFE3;
+}
+.nuqtha-install-modal-footer {
+    display: flex;
+    justify-content: stretch;
+}
+.nuqtha-install-modal-btn {
+    width: 100%;
+    padding: 12px;
+    border: none;
+    border-radius: 12px;
+    background: linear-gradient(135deg, #E7BC72 0%, #D49D4A 100%);
+    color: #07182B;
+    font-size: 0.95rem;
+    font-weight: 700;
+    font-family: inherit;
+    cursor: pointer;
+    box-shadow: 0 4px 14px rgba(231, 188, 114, 0.3);
+    transition: transform 0.15s ease, box-shadow 0.15s ease;
+}
+.nuqtha-install-modal-btn:hover {
+    transform: translateY(-1px);
+    box-shadow: 0 6px 18px rgba(231, 188, 114, 0.4);
+}
+.nuqtha-install-toast {
+    position: fixed;
+    bottom: calc(24px + env(safe-area-inset-bottom, 0px));
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 99999;
+    background: #0B1E34;
+    border: 1px solid #E7BC72;
+    color: #F6EFE3;
+    padding: 10px 22px;
+    border-radius: 30px;
+    font-size: 14px;
+    font-weight: 600;
+    font-family: 'Anek Malayalam', system-ui, sans-serif;
+    box-shadow: 0 8px 30px rgba(0, 0, 0, 0.6);
+    pointer-events: none;
+    animation: nuqthaToastIn 0.25s ease-out;
+}
+@keyframes nuqthaToastIn {
+    from { transform: translate(-50%, 20px); opacity: 0; }
+    to { transform: translate(-50%, 0); opacity: 1; }
 }
 
 /* ═══════════ Neutral Skeleton-First Image Slots ═══════════ */

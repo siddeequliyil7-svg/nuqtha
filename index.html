@@ -24,6 +24,25 @@
                 localStorage.setItem("nuqtha_installed_platform", "pwa");
             } catch (_) {}
         });
+        document.addEventListener("click", function (e) {
+            var btn = e.target && e.target.closest && e.target.closest("[data-install]");
+            if (!btn) return;
+            e.preventDefault();
+            if (btn.closest && btn.closest("#sidebar-drawer")) {
+                var closeBtn = document.getElementById("sidebar-close-btn");
+                if (closeBtn) closeBtn.click();
+            }
+            if (window.NUQTHA_INSTALL && typeof window.NUQTHA_INSTALL.installNow === "function") {
+                window.NUQTHA_INSTALL.installNow();
+            } else {
+                import("./src/install.js").then(function (m) {
+                    m.initInstall();
+                    return m.installNow();
+                }).catch(function (err) {
+                    console.warn("[NUQTHA] Install trigger error:", err);
+                });
+            }
+        });
     </script>
     <title>NUQTHA - നുഖ്ത | Malayalam Publishing Platform</title>
     <meta name="description" content="A modern Malayalam personal publishing platform and newsroom with realtime articles, category feeds, reader mode, and admin publisher." />
